@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "chanstruct"
+version = "0.1.0"
+description = "缠论结构分析引擎（方言规格 v0.1）：1分钟K线 -> 包含处理/分型/笔/线段/中枢/走势/背驰/买卖点"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+dependencies = ["PyYAML>=6.0"]
+
+[project.optional-dependencies]
+data = ["pandas>=1.5", "pyarrow>=10"]
+dev = ["pytest>=7.0"]
+
+[project.scripts]
+chanstruct = "chanstruct.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

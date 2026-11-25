@@ -1,0 +1,182 @@
+"""ChanEngine：把七层链路串起来，只暴露 update(bar) / rebuild(bars) / snapshot()。
+
+设计要点：
+- 核心引擎不感知行情源与下单层（BarFeed / SignalSink 是边界接口）；
+- 增量 update 与全量 rebuild 必须等价：rebuild 用同一状态机对 bars 做确定性复放，
+  单元测试另外用独立实现（process_inclusion_batch / detect_fractals）校验前两层；
+- 只有 confirmed 结构会进入信号层。
+"""
+from __future__ import annotations
+
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+
+from .bi import BiBuilder, build_bis
+from .config import ChanConfig
+from .divergence import Divergence, DivergenceDetector
+from .fractal import FractalDetector, detect_fractals
+from .inclusion import InclusionProcessor, process_inclusion_batch
+from .macd import Macd
+from .pivot import PivotBuilder
+from .rungs import RungBuilder
+from .segment import SegmentBuilder
+from .signals import SignalBuilder
+from .snapshot import StructureSnapshot
+from .trend import decompose
+from .types import Bar, Signal
+
+
+class ChanEngine:
+    def __init__(self, config: Optional[ChanConfig] = None, symbol: str = "", sink=None):
+        self.cfg = config or ChanConfig()
+        self.symbol = symbol
+        self.sink = sink
+        self.bars: List[Bar] = []
+        self.macd = Macd(self.cfg.macd_fast, self.cfg.macd_slow, self.cfg.macd_signal)
+        self.inclusion = InclusionProcessor(self.cfg)
+        self.fractals = FractalDetector(self.cfg, self.bars)
+        self.bi = BiBuilder(self.cfg, self.bars)
+        self.segments = SegmentBuilder(self.cfg, self.cfg.level, self.bars)
+        self.pivots = PivotBuilder(self.cfg, self.cfg.level, self.bars)
+        self.rungs = RungBuilder(self.cfg, self.cfg.level, self.bars)
+        self.trends: List = []
+        self.divergences: List[Divergence] = []
+        self.signals = SignalBuilder(self.cfg, symbol, self.cfg.level)
+
+    # ---- 增量 ----
+    def update(self, bar: Bar) -> List[Signal]:
+        bar.index = len(self.bars)
+        self.bars.append(bar)
+        self.macd.update(bar)
+        emitted: List[Signal] = []
+
+        sealed = self.inclusion.feed(bar)
+        if sealed is None:
+            return emitted
+
+        new_bis = []
+        added = self.fractals.check(self.inclusion.merged, sealed.index)
+        for fx in added:
+            new_bis.extend(self.bi.feed(fx, bar.index))
+
+        for b in new_bis:
+            for seg in self.segments.feed(b):
+                emitted.extend(self._on_segment(seg))
+        return emitted
+
+    def _on_segment(self, seg) -> List[Signal]:
+        out: List[Signal] = []
+        changed = self.pivots.feed(seg)
+        if changed:
+            self.trends = decompose(self.pivots.pivots, self.pivots.segments, self.cfg, self.cfg.level)
+
+        div = self.divergence_detect(seg.idx)
+        if div is not None:
+            self.divergences.append(div)
+        for sig in self.signals.on_segment(seg.idx, seg, div, self.bars):
+            out.append(sig)
+        for p in changed:
+            if p.state == "newborn" and p.evidence.get("third_point"):
+                for sig in self.signals.on_pivot_newborn(p, seg, self.bars):
+                    out.append(sig)
+        for sig in out:
+            if self.sink is not None:
+                self.sink.push(sig)
+        return out
+
+    def divergence_detect(self, seg_idx: int) -> Optional[Divergence]:
+        return DivergenceDetector(self.cfg, self.cfg.level).detect(
+            seg_idx, self.segments.segments, self.pivots.pivots, self.macd
+        )
+
+    # ---- 全量 ----
+    def rebuild(self, bars: Sequence[Bar]) -> StructureSnapshot:
+        """确定性复放：与逐 bar update 完全等价（等价性由 tests 保证）。"""
+        self.__init__(self.cfg, self.symbol, self.sink)  # type: ignore[misc]
+        for bar in bars:
+            self.update(bar)
+        return self.snapshot()
+
+    def run(self, bars: Iterable[Bar]) -> StructureSnapshot:
+        return self.rebuild(list(bars))
+
+    # ---- 快照 ----
+    def snapshot(self, include_tentative: Optional[bool] = None) -> StructureSnapshot:
+        include_tentative = self.cfg.emit_tentative_structures if include_tentative is None else include_tentative
+        segs = list(self.segments.segments)
+        cur_seg = self.segments.current()
+        bis = list(self.bi.bis)
+        cur_bi = self.bi.current()
+
+        def keep(obj) -> bool:
+            return include_tentative or not obj.tentative
+
+        bis_out = [b.to_dict() for b in bis if keep(b)]
+        if cur_bi is not None and include_tentative:
+            bis_out.append(cur_bi.to_dict())
+
+        segs_out = [s.to_dict() for s in segs if keep(s)]
+        if cur_seg is not None and include_tentative:
+            segs_out.append(cur_seg.to_dict())
+
+        # 第 1 级走势段：由线段与线段中枢全量构建（阶段 0 不做增量）
+        rung_segs = list(segs)
+        if cur_seg is not None:
+            rung_segs.append(cur_seg)
+        self.rungs.rebuild(rung_segs, self.pivots.pivots)
+
+        return StructureSnapshot(
+            symbol=self.symbol,
+            level=self.cfg.level,
+            config_hash=self.cfg.hash,
+            bar_count=len(self.bars),
+            last_dt=self.bars[-1].dt.isoformat() if self.bars else None,
+            merged=[m.to_dict() for m in self.inclusion.merged],
+            fractals=[f.to_dict() for f in self.fractals.fractals],
+            bis=bis_out,
+            segments=segs_out,
+            pivots=[p.to_dict() for p in self.pivots.pivots],
+            rungs=[r.to_dict() for r in self.rungs.rungs],
+            trends=[t.to_dict() for t in self.trends],
+            divergences=[d.to_dict() for d in self.divergences],
+            signals=[s.to_dict() for s in self.signals.signals],
+            bars=[b.to_dict() for b in self.bars],
+        )
+
+    # ---- 断点续算 ----
+    def state_dict(self) -> Dict[str, Any]:
+        return {
+            "config": self.cfg.to_dict(),
+            "symbol": self.symbol,
+            "bars": [b.to_dict() for b in self.bars],
+            "snapshot": self.snapshot().to_dict(),
+        }
+
+    @classmethod
+    def load_state(cls, state: Dict[str, Any], sink=None) -> "ChanEngine":
+        from .feed import parse_dt
+
+        engine = cls(ChanConfig.from_dict(state["config"]), state.get("symbol", ""), sink)
+        for row in state["bars"]:
+            engine.update(
+                Bar(
+                    dt=parse_dt(row["dt"]),
+                    open=row["open"],
+                    high=row["high"],
+                    low=row["low"],
+                    close=row["close"],
+                    volume=row.get("volume", 0.0),
+                    symbol=row.get("symbol", ""),
+                    freq=row.get("freq", "1m"),
+                )
+            )
+        return engine
+
+
+def compute_layers_batch(bars: Sequence[Bar], cfg: ChanConfig) -> Tuple[List, List, List]:
+    """独立实现的前三层（包含处理 / 分型 / 笔），用于与流式结果做等价性校验。"""
+    for i, bar in enumerate(bars):
+        bar.index = i
+    merged = process_inclusion_batch(bars, cfg)
+    fractals = detect_fractals(merged, bars, cfg)
+    bis = build_bis(fractals, cfg, bars)
+    return merged, fractals, bis
