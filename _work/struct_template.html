@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>上证指数 1分钟 · 几何结构划分对账（回退版）</title>
+<style>
+  :root{--bg:#0b1220;--panel:#111a2b;--line:#1f2b40;--txt:#e6edf7;--mut:#8fa3bf;
+        --up:#ef4444;--down:#22c55e;--bi:#7c8aa0;--seg:#3b82f6;--rung:#a855f7;
+        --upper:#ec4899;--ctr:#f59e0b}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font:13px/1.5 "Segoe UI",system-ui,sans-serif}
+  header{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;gap:16px;flex-wrap:wrap;align-items:baseline}
+  h1{font-size:16px;margin:0;font-weight:600}
+  .meta{color:var(--mut);font-size:12px}
+  .cards{display:flex;gap:8px;flex-wrap:wrap;padding:10px 16px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 12px;min-width:86px}
+  .card b{display:block;font-size:18px;line-height:1.2}
+  .card span{color:var(--mut);font-size:11px}
+  .bar{padding:8px 16px;display:flex;gap:14px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+  .bar label{display:flex;gap:5px;align-items:center;color:var(--mut);cursor:pointer}
+  .bar input[type=checkbox]{accent-color:#3b82f6}
+  .bar button{background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:6px;
+              padding:4px 9px;cursor:pointer;font-size:12px}
+  .bar button:hover{border-color:#3b82f6}
+  .bar .sep{width:1px;height:18px;background:var(--line)}
+  .chartbox{position:relative;height:520px;margin:8px 16px 0;background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden;cursor:crosshair;touch-action:none}
+  canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+  #ov{pointer-events:none}
+  #tip{position:absolute;pointer-events:none;background:rgba(9,15,26,.95);border:1px solid var(--line);
+       border-radius:6px;padding:6px 8px;font-size:12px;max-width:440px;display:none;z-index:5}
+  .detail{margin:8px 16px;padding:10px 12px;background:var(--panel);border:1px solid var(--line);border-radius:8px;min-height:52px}
+  .detail h3{margin:0 0 6px;font-size:13px}
+  .section{margin:12px 16px}
+  .section h2{font-size:14px;margin:0 0 8px;font-weight:600}
+  .scroll{max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+  table{border-collapse:collapse;width:100%;font-size:12px}
+  th,td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+  th{position:sticky;top:0;background:#16223a;color:var(--mut);font-weight:500;text-align:right;z-index:1}
+  td:first-child,th:first-child,td.l,th.l{text-align:left}
+  tbody tr:hover{background:#16223a}
+  .dir-up{color:var(--up)}.dir-down{color:var(--down)}
+  .tag{padding:1px 5px;border-radius:4px;font-size:11px;border:1px solid var(--line);color:var(--mut)}
+  .tag.tent{color:#fbbf24;border-color:#fbbf24}
+  .tag.lead{color:#94a3b8}
+  input[type=text]{background:#0e1728;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:12px;width:220px}
+  .note{margin:12px 16px 28px;color:var(--mut);font-size:12px;line-height:1.7}
+  .legend{display:flex;gap:16px;padding:6px 16px;color:var(--mut);font-size:12px;flex-wrap:wrap}
+  .legend i{display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:5px;vertical-align:middle}
+  #zoomInfo{font-family:ui-monospace,Consolas,monospace;font-size:11px;color:var(--mut)}
+</style>
+</head>
+<body>
+<header>
+  <h1>上证指数 1分钟 · 几何结构划分对账（回退版）</h1>
+  <div class="meta" id="range"></div>
+  <div class="meta" id="cfg"></div>
+</header>
+<div class="cards" id="cards"></div>
+<div class="bar">
+  <label><input type="checkbox" id="lyBi"> 笔</label>
+  <label><input type="checkbox" id="lySeg" checked> 线段</label>
+  <label><input type="checkbox" id="lyRung" checked> 走势段</label>
+  <label><input type="checkbox" id="lyUpper" checked> 高一级走势段</label>
+  <label><input type="checkbox" id="lyCtr"> 线段中枢</label>
+  <label><input type="checkbox" id="lblSeg" checked> 段号</label>
+  <span class="sep"></span>
+  <button data-span="240">近1日</button>
+  <button data-span="1200">近5日</button>
+  <button data-span="4800">近20日</button>
+  <button data-span="0">全部</button>
+  <span class="sep"></span>
+  <button id="focusRung">定位首个走势段</button>
+  <span id="zoomInfo"></span>
+</div>
+<div class="legend">
+  <span><i style="background:var(--bi)"></i>笔</span>
+  <span><i style="background:var(--seg)"></i>线段</span>
+  <span><i style="background:var(--rung);height:5px"></i>走势段</span>
+  <span><i style="background:var(--upper);height:7px"></i>高一级走势段</span>
+  <span><i style="background:var(--ctr)"></i>线段中枢区间</span>
+  <span>滚轮以光标为锚缩放 · 拖动平移 · 双击复位</span>
+</div>
+<div class="chartbox" id="chartbox"><canvas id="cv"></canvas><canvas id="ov"></canvas><div id="tip"></div></div>
+<div class="detail" id="detail"><h3>悬停看结构，点击段看明细</h3>
+  <div class="meta">十字光标读 K 线时间与 OHLC；段中点显示 #编号；点击线段/走势段/高一级段可看起止时间与价格。</div></div>
+
+<div class="section"><h2>回退前后与定稿基线对照</h2><div id="compare" class="scroll"></div></div>
+<div class="section"><h2>结构质量自检</h2><div id="checks" class="scroll"></div></div>
+<div class="section"><h2>走势段（第1级）· 17 段</h2><div id="rungs" class="scroll"></div></div>
+<div class="section"><h2>线段 · <span id="segN"></span> 条 <input type="text" id="segFilter" placeholder="筛选 编号 / 方向 / 日期"></h2><div id="segs" class="scroll"></div></div>
+<div class="section"><h2>线段中枢 · <span id="ctrN"></span> 个</h2><div id="pivots" class="scroll"></div></div>
+<div class="note" id="note"></div>
+
+<script>
+const D = __DATA__;
+const TS = D.bars.map(b=>b[0]), O=D.bars.map(b=>b[1]), H=D.bars.map(b=>b[2]),
+      L=D.bars.map(b=>b[3]), C=D.bars.map(b=>b[4]), V=D.bars.map(b=>b[5]);
+const NB = TS.length;
+const box=document.getElementById('chartbox');
+const cv=document.getElementById('cv'), ctx=cv.getContext('2d');
+const ov=document.getElementById('ov'), octx=ov.getContext('2d');
+const tip=document.getElementById('tip');
+
+// ---------------- 视图状态 ----------------
+const MIN_SPAN = 40;                     // 最少显示 40 根
+const BAR_MODE_STEP = 1.2;               // 每根 >=1.2px 时逐根绘制，否则按像素列聚合
+let view = {i0: Math.max(0, NB-1200), i1: NB-1};
+let G=null, drag=null, hoverBar=null, selected=null, rafId=0, lastDrawMs=0;
+
+function clampView(){
+  if(view.i1-view.i0+1 < MIN_SPAN){
+    const mid=Math.round((view.i0+view.i1)/2);
+    view.i0=mid-Math.floor(MIN_SPAN/2); view.i1=view.i0+MIN_SPAN-1;
+  }
+  if(view.i0<0){view.i1-=view.i0; view.i0=0;}
+  if(view.i1>NB-1){view.i0-=view.i1-(NB-1); view.i1=NB-1;}
+  view.i0=Math.max(0,Math.min(view.i0,NB-MIN_SPAN));
+  view.i1=Math.max(MIN_SPAN-1,Math.min(view.i1,NB-1));
+}
+function scheduleDraw(){
+  if(rafId) return;
+  rafId=requestAnimationFrame(()=>{rafId=0; draw();});
+}
+
+// ---------------- 布局 ----------------
+function layout(){
+  const w=cv.clientWidth,h=cv.clientHeight;
+  const pad={l:8,r:64,t:10,b:22}, vh=68;
+  let mx=-1e9,mn=1e9;
+  for(let i=view.i0;i<=view.i1;i++){ if(H[i]>mx)mx=H[i]; if(L[i]<mn)mn=L[i]; }
+  if(mx<=mn){mx+=1;mn-=1;}
+  const sp=mx-mn; mx+=sp*0.06; mn-=sp*0.06;
+  const plotW=Math.max(1,w-pad.l-pad.r);
+  G={left:pad.l,right:w-pad.r,top:pad.t,ph:h-pad.t-pad.b-vh-6,mx,mn,
+     vtop:h-pad.b-vh,vh,
+     step:plotW/(view.i1-view.i0+1),
+     mode:(plotW/(view.i1-view.i0+1)>=BAR_MODE_STEP)?'bar':'col',
+     plotW};
+  return G;
+}
+function px(v){return G.top+(G.mx-v)/(G.mx-G.mn)*G.ph;}
+function gx(i){return G.left+(i-view.i0+0.5)*G.step;}
+
+// ---------------- 像素列聚合 ----------------
+let COLS=null;
+function buildColumns(){
+  const ncol=Math.max(1,Math.floor(G.plotW));
+  const cnt=new Int32Array(ncol);
+  const o=new Float64Array(ncol), hi=new Float64Array(ncol), lo=new Float64Array(ncol),
+        c=new Float64Array(ncol), vs=new Float64Array(ncol);
+  for(let i=view.i0;i<=view.i1;i++){
+    // step = 每根占多少像素；列号 = 像素偏移 = (i-i0)*step（不能除）
+    let k=Math.floor((i-view.i0)*G.step);
+    if(k<0)k=0; if(k>ncol-1)k=ncol-1;
+    if(cnt[k]===0){ o[k]=O[i]; hi[k]=H[i]; lo[k]=L[i]; }
+    if(H[i]>hi[k])hi[k]=H[i];
+    if(L[i]<lo[k])lo[k]=L[i];
+    c[k]=C[i]; vs[k]+=V[i]; cnt[k]++;
+  }
+  COLS={ncol,cnt,o,hi,lo,c,vavg:vs};
+  return COLS;
+}
+
+// ---------------- 绘制 ----------------
+function draw(){
+  const t0=performance.now();
+  layout();
+  const w=cv.clientWidth,h=cv.clientHeight;
+  ctx.clearRect(0,0,w,h);
+  drawGrid(w,h);
+  drawVolume();
+  if(G.mode==='bar') drawBars(); else drawAggregated();
+  drawPivots();
+  drawLayers();
+  if(selected) paintSelected();
+  if(hoverBar!=null) drawCross(hoverBar);
+  lastDrawMs=performance.now()-t0;
+  const info=document.getElementById('zoomInfo');
+  if(info) info.textContent=`step ${G.step.toFixed(3)} px/根 · ${G.mode==='bar'?'逐根':'按列聚合'} · ${view.i1-view.i0+1} 根 · 重绘 ${lastDrawMs.toFixed(1)}ms`;
+}
+
+function drawGrid(w,h){
+  ctx.strokeStyle='#1b2536';ctx.fillStyle='#7f92ad';
+  ctx.font='11px ui-monospace,Consolas,monospace';ctx.lineWidth=1;
+  for(let k=0;k<=4;k++){
+    const v=G.mn+(G.mx-G.mn)*k/4, y=px(v);
+    ctx.beginPath();ctx.moveTo(G.left,y);ctx.lineTo(G.right,y);ctx.stroke();
+    ctx.fillText(v.toFixed(2),G.right+6,y+4);
+  }
+  const nT=6;
+  for(let k=0;k<=nT;k++){
+    const idx=Math.round(view.i0+(view.i1-view.i0)*k/nT);
+    if(idx<0||idx>=NB)continue;
+    const x=gx(idx);
+    ctx.strokeStyle='#16202f';ctx.beginPath();ctx.moveTo(x,G.top);ctx.lineTo(x,G.vtop-4);ctx.stroke();
+    ctx.fillStyle='#7f92ad';
+    const txt=TS[idx].slice(5,16);
+    const tw=ctx.measureText(txt).width;
+    ctx.fillText(txt,Math.min(Math.max(x-tw/2,G.left),G.right-tw),h-8);
+  }
+}
+
+function drawVolume(){
+  const ncol=Math.max(1,Math.floor(G.plotW));
+  if(G.mode==='col'){
+    const sum=new Float64Array(ncol), cnt=new Int32Array(ncol);
+    let vmax=1;
+    for(let i=view.i0;i<=view.i1;i++){
+      let k=Math.floor((i-view.i0)*G.step); if(k<0)k=0; if(k>ncol-1)k=ncol-1;
+      sum[k]+=V[i]; cnt[k]++;
+      if(V[i]>vmax)vmax=V[i];
+    }
+    for(let k=0;k<ncol;k++){
+      if(!cnt[k])continue;
+      const avg=sum[k]/cnt[k];
+      const hh=avg/vmax*(G.vh-2);
+      if(hh<=0)continue;
+      ctx.fillStyle='rgba(120,144,180,.40)';
+      ctx.fillRect(G.left+k,G.vtop+G.vh-hh,1,hh);
+    }
+    return;
+  }
+  let vmax=1;
+  for(let i=view.i0;i<=view.i1;i++) if(V[i]>vmax)vmax=V[i];
+  for(let i=view.i0;i<=view.i1;i++){
+    const x=gx(i), hh=V[i]/vmax*(G.vh-2);
+    ctx.fillStyle=C[i]>=O[i]?'rgba(239,68,68,.45)':'rgba(34,197,94,.45)';
+    const bw=Math.max(1,G.step*0.6);
+    ctx.fillRect(x-bw/2,G.vtop+G.vh-hh,bw,hh);
+  }
+}
+
+function drawBars(){
+  const bw=Math.max(1,Math.min(9,G.step*0.62));
+  for(let i=view.i0;i<=view.i1;i++){
+    const x=gx(i), up=C[i]>=O[i];
+    ctx.strokeStyle=up?'#ef4444':'#22c55e';
+    ctx.fillStyle=up?'#ef4444':'#22c55e';
+    ctx.lineWidth=1;
+    ctx.beginPath();ctx.moveTo(x,px(H[i]));ctx.lineTo(x,px(L[i]));ctx.stroke();
+    const y1=px(Math.max(O[i],C[i])), y2=px(Math.min(O[i],C[i]));
+    if(bw<=1.2)ctx.fillRect(x-0.5,y1,1,Math.max(1,y2-y1));
+    else ctx.fillRect(x-bw/2,y1,bw,Math.max(0.8,y2-y1));
+  }
+}
+
+function drawAggregated(){
+  const K=buildColumns();
+  for(let k=0;k<K.ncol;k++){
+    if(!K.cnt[k])continue;
+    const up=K.c[k]>=K.o[k];
+    const x=G.left+k+0.5;
+    const y1=px(Math.max(K.o[k],K.c[k])), y2=px(Math.min(K.o[k],K.c[k]));
+    const yh=px(K.hi[k]), yl=px(K.lo[k]);
+    ctx.strokeStyle=up?'#ef4444':'#22c55e';
+    ctx.fillStyle=up?'#ef4444':'#22c55e';
+    ctx.lineWidth=1;
+    if(yl-yh>1.5){ctx.beginPath();ctx.moveTo(x,yh);ctx.lineTo(x,yl);ctx.stroke();}
+    ctx.fillRect(G.left+k,Math.min(y1,y2),1,Math.max(1,Math.abs(y2-y1)));
+  }
+}
+
+function drawPivots(){
+  if(!document.getElementById('lyCtr').checked)return;
+  D.pivots.forEach(p=>{
+    if(p.eb<view.i0||p.sb>view.i1)return;
+    const x1=gx(Math.max(p.sb,view.i0)), x2=gx(Math.min(p.eb,view.i1));
+    const y1=px(p.zg), y2=px(p.zd);
+    ctx.fillStyle='rgba(245,158,11,.10)';
+    ctx.fillRect(x1,y1,Math.max(1,x2-x1),Math.max(1,y2-y1));
+    ctx.strokeStyle='rgba(245,158,11,.65)';ctx.lineWidth=1;
+    ctx.strokeRect(x1,y1,Math.max(1,x2-x1),Math.max(1,y2-y1));
+    if(G.step>=0.35){
+      ctx.fillStyle='#f59e0b';ctx.font='10px ui-monospace,monospace';
+      ctx.fillText('C'+p.i,x1+3,y1-2);
+    }
+  });
+}
+
+function cssVar(name){
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+function drawLayers(){
+  const layers=[
+    ['lyBi',D.bis,'--bi',1.0,false],
+    ['lySeg',D.segs,'--seg',1.6,true],
+    ['lyRung',D.rungs,'--rung',2.4,true],
+    ['lyUpper',D.uppers,'--upper',3.2,false],
+  ];
+  const wantLabel=document.getElementById('lblSeg').checked && G.step>=0.55;
+  layers.forEach(([id,list,css,w,label])=>{
+    if(!document.getElementById(id).checked)return;
+    const col=cssVar(css);
+    ctx.strokeStyle=col;ctx.lineWidth=w;ctx.lineJoin='round';
+    for(const p of list){
+      if(p.eb<view.i0||p.sb>view.i1)continue;
+      const a=Math.max(p.sb,view.i0), b=Math.min(p.eb,view.i1);
+      const ya=a===p.sb?p.sp:(p.sp+(p.ep-p.sp)*(a-p.sb)/Math.max(1,p.eb-p.sb));
+      const yb=b===p.eb?p.ep:(p.sp+(p.ep-p.sp)*(b-p.sb)/Math.max(1,p.eb-p.sb));
+      ctx.beginPath();ctx.moveTo(gx(a),px(ya));ctx.lineTo(gx(b),px(yb));ctx.stroke();
+    }
+    if(label && wantLabel){
+      ctx.font='10px ui-monospace,monospace';
+      for(const p of list){
+        if(p.eb<view.i0||p.sb>view.i1)continue;
+        const xm=gx((p.sb+p.eb)/2), ym=px((p.sp+p.ep)/2);
+        if(xm<G.left||xm>G.right)continue;
+        const t='#'+p.i, tw=ctx.measureText(t).width;
+        ctx.fillStyle='rgba(11,18,32,.72)';
+        ctx.fillRect(xm-tw/2-2,ym-11,tw+4,12);
+        ctx.fillStyle=col;
+        ctx.fillText(t,xm-tw/2,ym-2);
+      }
+    }
+  });
+}
+function paintSelected(){
+  const lv=selected.lv,p=selected.p;
+  const map={bi:'--bi',seg:'--seg',rung:'--rung',upper:'--upper'};
+  ctx.save();ctx.strokeStyle=cssVar(map[lv]);ctx.lineWidth=4;ctx.globalAlpha=.55;
+  const a=Math.max(p.sb,view.i0), b=Math.min(p.eb,view.i1);
+  ctx.beginPath();ctx.moveTo(gx(a),px(p.sp));ctx.lineTo(gx(b),px(p.ep));ctx.stroke();
+  ctx.restore();
+}
+
+// ---------------- 十字光标 ----------------
+function clearCross(){ octx.clearRect(0,0,ov.clientWidth,ov.clientHeight); }
+function drawCross(i){
+  clearCross();
+  if(i==null||i<0||i>=NB||!G)return;
+  const x=gx(i), y=px(C[i]);
+  octx.save();
+  octx.setLineDash([4,4]);octx.strokeStyle='#5b7fb5';octx.lineWidth=1;
+  octx.beginPath();octx.moveTo(x,G.top);octx.lineTo(x,G.vtop+G.vh);octx.stroke();
+  octx.beginPath();octx.moveTo(G.left,y);octx.lineTo(G.right,y);octx.stroke();
+  octx.restore();
+  octx.font='11px ui-monospace,monospace';
+  const t=TS[i], tw=octx.measureText(t).width;
+  const bx=Math.min(Math.max(x-tw/2-3,G.left),G.right-tw-6);
+  octx.fillStyle='#93b4e6';octx.fillRect(bx,G.vtop+G.vh+2,tw+6,14);
+  octx.fillStyle='#0b1220';octx.fillText(t,bx+3,G.vtop+G.vh+12);
+  octx.fillStyle='#93b4e6';
+  octx.fillText(C[i].toFixed(2),G.right+6,Math.max(y-3,G.top+10));
+}
+
+// ---------------- 交互 ----------------
+function xToIndex(x){
+  if(!G)return null;
+  const i=Math.floor((x-G.left)/G.step)+view.i0;
+  return Math.max(0,Math.min(NB-1,i));
+}
+function zoomAt(x, factor){
+  if(!G) layout();
+  const span=view.i1-view.i0+1;
+  let n=Math.round(span*factor);
+  n=Math.max(MIN_SPAN,Math.min(NB,n));
+  const ratio=Math.max(0,Math.min(1,(x-G.left)/Math.max(1,G.plotW)));
+  const anchor=view.i0+ratio*(span-1);
+  let a=Math.round(anchor-ratio*(n-1)), b=a+n-1;
+  if(a<0){b-=a;a=0;}
+  if(b>NB-1){a-=b-(NB-1);b=NB-1;}
+  view.i0=Math.max(0,a);view.i1=Math.min(NB-1,b);
+  clampView();
+}
+function panPx(dx){
+  if(!G) layout();
+  const shift=dx/G.step;
+  let a=view.i0-shift, b=view.i1-shift;
+  if(a<0){b-=a;a=0;}
+  if(b>NB-1){a-=b-(NB-1);b=NB-1;}
+  view.i0=Math.round(Math.max(0,a));
+  view.i1=Math.round(Math.min(NB-1,b));
+  clampView();
+}
+function rel(e){
+  const r=box.getBoundingClientRect();
+  return {x:e.clientX-r.left, y:e.clientY-r.top};
+}
+
+let dragState=null;
+box.addEventListener('pointerdown',e=>{
+  if(e.button!==0)return;
+  const p=rel(e);
+  if(p.y>G.vtop+G.vh)return;
+  dragState={x:p.x, moved:0};
+  box.setPointerCapture(e.pointerId);
+});
+box.addEventListener('pointermove',e=>{
+  const p=rel(e);
+  if(dragState){
+    const dx=p.x-dragState.x;
+    dragState.x=p.x; dragState.moved+=Math.abs(dx);
+    if(dx!==0){ panPx(dx); scheduleDraw(); }
+    tip.style.display='none';
+    return;
+  }
+  const i=xToIndex(p.x);
+  if(i==null)return;
+  hoverBar=i; drawCross(i); updateTip(i,p);
+});
+box.addEventListener('pointerup',e=>{
+  const p=rel(e);
+  const wasDrag=dragState&&dragState.moved>3;
+  dragState=null;
+  if(wasDrag)return;
+  const i=xToIndex(p.x);
+  const hit=partOfBar(i);
+  if(!hit){
+    selected=null;scheduleDraw();
+    document.getElementById('detail').innerHTML='<h3>点击段看明细</h3><div class="meta">该 K 线不在任何已绘制的段内。</div>';
+    return;
+  }
+  selected={lv:hit.lv,p:hit.p};scheduleDraw();renderDetail(hit.lv,hit.p);
+});
+box.addEventListener('pointerleave',()=>{tip.style.display='none';clearCross();hoverBar=null;});
+box.addEventListener('dblclick',()=>{view.i0=0;view.i1=NB-1;scheduleDraw();});
+box.addEventListener('wheel',e=>{
+  e.preventDefault();
+  const p=rel(e);
+  const factor=Math.exp((e.deltaMode===1?e.deltaY*16:e.deltaY)*0.0016);
+  zoomAt(p.x,factor);
+  scheduleDraw();
+},{passive:false});
+
+const LVNAME={bi:'笔',seg:'线段',rung:'走势段',upper:'高一级走势段'};
+function updateTip(i,p){
+  const hit=partOfBar(i);
+  let html=`<b>${TS[i]}</b> <span style="color:#8fa3bf">bar #${i}</span><br>`+
+    `O ${O[i].toFixed(2)} H ${H[i].toFixed(2)} L ${L[i].toFixed(2)} C ${C[i].toFixed(2)}`;
+  if(G&&G.mode==='col'){
+    let k=Math.floor((i-view.i0)*G.step);
+    if(COLS&&COLS.cnt&&COLS.cnt[k]) html+=`<br><span style="color:#8fa3bf">该像素列含 ${COLS.cnt[k]} 根（聚合显示）</span>`;
+  }
+  if(hit){
+    const q=hit.p;
+    html+=`<br><b style="color:#93b4e6">${LVNAME[hit.lv]} #${q.i}</b> ${q.dir==='up'?'上涨':'下跌'}`+
+      `<br>${q.st} → ${q.et}<br>${q.sp.toFixed(2)} → ${q.ep.toFixed(2)}`+
+      (q.bis?`<br>笔数 ${q.bis}`:'')+
+      (q.seg?`<br>线段区间 #${q.seg[0]}–#${q.seg[1]}`:'')+
+      (q.tent?`<br><span style="color:#fbbf24">未完成（tentative）</span>`:'');
+  }
+  tip.innerHTML=html;tip.style.display='block';
+  const tw=tip.offsetWidth,th=tip.offsetHeight;
+  tip.style.left=Math.min(p.x+16,box.clientWidth-tw-8)+'px';
+  tip.style.top=Math.max(6,Math.min(p.y+16,box.clientHeight-th-8))+'px';
+}
+function partOfBar(i){
+  if(i==null)return null;
+  const order=[['upper',D.uppers,'lyUpper'],['rung',D.rungs,'lyRung'],
+               ['seg',D.segs,'lySeg'],['bi',D.bis,'lyBi']];
+  for(const [lv,list,id] of order){
+    if(!document.getElementById(id).checked)continue;
+    for(let k=list.length-1;k>=0;k--){
+      const p=list[k];
+      if(p.sb<=i&&i<=p.eb)return {lv,p};
+    }
+  }
+  return null;
+}
+function renderDetail(lv,q){
+  const rows=[
+    ['层级',LVNAME[lv]],['编号','#'+q.i],['方向',q.dir==='up'?'上涨':'下跌'],
+    ['起始',`${q.st}（bar ${q.sb}）· ${q.sp.toFixed(2)}`],
+    ['结束',`${q.et}（bar ${q.eb}）· ${q.ep.toFixed(2)}`],
+    ['覆盖 K 线',(q.eb-q.sb+1)+' 根'],
+  ];
+  if(q.bis)rows.push(['笔数',q.bis]);
+  if(q.seg)rows.push(['线段区间',`#${q.seg[0]} – #${q.seg[1]}（${q.segcd} 条）`]);
+  if(q.case)rows.push(['线段情形',q.case]);
+  if(q.state)rows.push(['切点状态',q.state]);
+  if(q.tent)rows.push(['状态','未完成 tentative（末段进行中）']);
+  document.getElementById('detail').innerHTML='<h3>'+LVNAME[lv]+' #'+q.i+'</h3>'+
+    '<table><tbody>'+rows.map(r=>`<tr><td class="l" style="color:#8fa3bf">${r[0]}</td><td class="l">${r[1]}</td></tr>`).join('')+'</tbody></table>';
+}
+
+document.querySelectorAll('[data-span]').forEach(btn=>btn.onclick=()=>{
+  const n=+btn.dataset.span;
+  view.i1=NB-1;
+  view.i0=(n===0)?0:Math.max(0,NB-n);
+  clampView();scheduleDraw();
+});
+document.querySelectorAll('input[type=checkbox]').forEach(x=>x.onchange=scheduleDraw);
+document.getElementById('focusRung').onclick=()=>{
+  if(!D.rungs.length)return;
+  const r=D.rungs[0], pad=Math.max(40,Math.floor((r.eb-r.sb)*0.25));
+  view.i0=Math.max(0,r.sb-pad);view.i1=Math.min(NB-1,r.eb+pad);
+  clampView();scheduleDraw();
+};
+
+function resize(){
+  const r=window.devicePixelRatio||1;
+  [cv,ov].forEach(c=>{
+    c.width=Math.max(1,Math.round(c.clientWidth*r));
+    c.height=Math.max(1,Math.round(c.clientHeight*r));
+    c.getContext('2d').setTransform(r,0,0,r,0,0);
+  });
+  draw();
+}
+window.addEventListener('resize',resize);
+
+// ---------------- 自检接口（供外部实测） ----------------
+window.__diag=()=>({
+  i0:view.i0,i1:view.i1,span:view.i1-view.i0+1,
+  step:G?G.step:null,mode:G?G.mode:null,
+  plotW:G?G.plotW:null,lastDrawMs:lastDrawMs,
+  canvas:[cv.clientWidth,cv.clientHeight],bars:NB
+});
+window.__blankCols=(()=>{
+  // 逐像素列检测：先同步重绘；统计价格区内“完全没有被绘制（alpha=0）”的列，
+  // 同时给出有红/绿 K 线色的列数，二者都可用来判断连续性。
+  return function(){
+    draw();
+    const dpr=window.devicePixelRatio||1;
+    const x0=Math.round(G.left*dpr), x1=Math.round(G.right*dpr);
+    const y0=Math.round(G.top*dpr), y1=Math.round((G.vtop-4)*dpr);
+    const img=ctx.getImageData(x0,y0,Math.max(1,x1-x0),Math.max(1,y1-y0));
+    let blank=0, candle=0, cols=0;
+    for(let x=0;x<img.width;x++){
+      let painted=false, colored=false;
+      for(let y=0;y<img.height;y++){
+        const o=(y*img.width+x)*4;
+        const a=img.data[o+3], r=img.data[o], g=img.data[o+1], b=img.data[o+2];
+        if(a>10){
+          painted=true;
+          if((r>90&&g<110&&b<110)||(g>90&&r<110&&b<110)) colored=true;
+        }
+      }
+      cols++;
+      if(!painted)blank++;
+      if(colored)candle++;
+    }
+    return {cols,blank,candleCols:candle,step:+G.step.toFixed(4),mode:G.mode};
+  };
+})();
+window.__colDiag=()=>{
+  // 数据级：按当前视图做像素列聚合后，有多少列没有分配到任何一根 K 线
+  draw();
+  const K=buildColumns();
+  let empty=0;
+  for(let k=0;k<K.ncol;k++) if(!K.cnt[k]) empty++;
+  return {cols:K.ncol, empty, step:+G.step.toFixed(4), mode:G.mode,
+          span:view.i1-view.i0+1, maxCount:Math.max(...K.cnt)};
+};
+window.__bench=(n=20)=>{
+  const t0=performance.now();
+  for(let k=0;k<n;k++){ zoomAt(G.left+G.plotW/2, k%2?1.15:0.87); draw(); }
+  return {n, ms:performance.now()-t0, step:G.step, mode:G.mode, span:view.i1-view.i0+1};
+};
+
+// ---------------- 表格 ----------------
+function renderCards(){
+  const m=D.meta,s=D.stats;
+  const cards=[['K线',m.bars],['交易日',m.days],['笔',s.bis],['线段',s.segs],
+    ['走势段',s.rungs],['高一级',s.uppers],['线段中枢',s.seg_centers],
+    ['走势段中枢',s.rung_centers],['引导段',s.lead_segs]];
+  document.getElementById('cards').innerHTML=cards.map(([k,v])=>`<div class="card"><b>${v}</b><span>${k}</span></div>`).join('');
+  document.getElementById('range').textContent=`${m.range[0]} ~ ${m.range[1]} · ${m.bars} 根 / ${m.days} 交易日 · ${m.period}`;
+  document.getElementById('cfg').textContent=`config_hash ${m.config_hash} · 结构来源 chanstruct（回退版）`;
+}
+function renderCompare(){
+  const cols=['指标','回退前（含 P0 口径）','回退后（本图）','定稿基线'];
+  const rows=D.compare.rows;
+  document.getElementById('compare').innerHTML=
+    `<table><thead><tr>${cols.map((c,i)=>`<th class="${i===0?'l':''}">${c}</th>`).join('')}</tr></thead><tbody>`+
+    rows.map(r=>`<tr><td class="l">${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td></tr>`).join('')+
+    '</tbody></table>';
+}
+function renderChecks(){
+  const rows=D.checks;
+  document.getElementById('checks').innerHTML=
+    `<table><thead><tr><th>结果</th><th class="l">口径</th><th class="l">实测</th><th class="l">说明</th></tr></thead><tbody>`+
+    rows.map(r=>`<tr><td><b style="color:${r.ok?'#22c55e':'#ef4444'}">${r.ok?'PASS':'FAIL'}</b></td>`+
+      `<td class="l">${r.id} ${r.label}</td><td class="l">${r.detail}</td><td class="l meta">${r.note||''}</td></tr>`).join('')+
+    '</tbody></table>';
+}
+function renderRungs(){
+  const rows=D.rungs.map(r=>`<tr><td>#${r.i}</td><td class="dir-${r.dir}">${r.dir==='up'?'上涨':'下跌'}</td>`+
+    `<td>${r.seg[0]}–${r.seg[1]}</td><td>${r.segcd}</td>`+
+    `<td class="l">${r.st}</td><td class="l">${r.et}</td>`+
+    `<td>${r.sp.toFixed(2)}</td><td>${r.ep.toFixed(2)}</td><td>${r.eb-r.sb+1}</td>`+
+    `<td>${r.state}</td><td>${r.tent?'<span class="tag tent">未完成</span>':''}</td></tr>`).join('');
+  document.getElementById('rungs').innerHTML=
+    `<table><thead><tr><th>编号</th><th>方向</th><th>线段区间</th><th>线段数</th><th>起始时间</th><th>结束时间</th>`+
+    `<th>起始价</th><th>结束价</th><th>K线数</th><th>切点</th><th>标记</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+function renderSegs(){
+  const q=(document.getElementById('segFilter').value||'').trim().toLowerCase();
+  const list=D.segs.filter(s=>!q||('#'+s.i).includes(q)||s.dir.includes(q)||s.st.toLowerCase().includes(q)||s.et.toLowerCase().includes(q));
+  const body=list.map(s=>`<tr><td>#${s.i}</td><td class="dir-${s.dir}">${s.dir==='up'?'上涨':'下跌'}</td>`+
+    `<td class="l">${s.st}</td><td class="l">${s.et}</td>`+
+    `<td>${s.sp.toFixed(2)}</td><td>${s.ep.toFixed(2)}</td><td>${s.bis}</td>`+
+    `<td>${s.eb-s.sb+1}</td><td>${s.case}</td><td>${s.tent?'<span class="tag tent">未完成</span>':''}</td>`+
+    `<td>${s.lead?'<span class="tag lead">引导段</span>':''}</td></tr>`).join('');
+  document.getElementById('segs').innerHTML=
+    `<table><thead><tr><th>编号</th><th>方向</th><th>起始时间</th><th>结束时间</th><th>起始价</th><th>结束价</th>`+
+    `<th>笔数</th><th>K线数</th><th>情形</th><th>标记</th><th></th></tr></thead><tbody>${body}</tbody></table>`;
+  document.getElementById('segN').textContent=D.segs.length;
+}
+function renderPivots(){
+  const body=D.pivots.map(p=>`<tr><td>C${p.i}</td><td class="l">${p.st}</td><td class="l">${p.et}</td>`+
+    `<td>${p.seg[0]}–${p.seg[1]}</td><td>${p.zg.toFixed(2)}</td><td>${p.zd.toFixed(2)}</td>`+
+    `<td>${p.gg.toFixed(2)}</td><td>${p.dd.toFixed(2)}</td>`+
+    `<td class="l">${p.state}</td><td>${p.eb-p.sb+1}</td></tr>`).join('');
+  document.getElementById('pivots').innerHTML=
+    `<table><thead><tr><th>编号</th><th>起始时间</th><th>结束时间</th><th>线段区间</th><th>ZG</th><th>ZD</th>`+
+    `<th>GG</th><th>DD</th><th>状态</th><th>K线数</th></tr></thead><tbody>${body}</tbody></table>`;
+  document.getElementById('ctrN').textContent=D.pivots.length;
+}
+document.getElementById('segFilter').addEventListener('input',renderSegs);
+
+document.getElementById('note').innerHTML=
+  `<b>结构来源：</b>笔 / 线段 / 走势段取自 <code>chanstruct</code>（回退到背驰系统开工前的几何口径：走势段重新启用九段中枢切割、不再插入 lv_up 标签；`+
+  `中枢取 <code>PivotBuilder</code>）。本图不含背驰点，只用于确认“划分”本身。`+
+  `<br><b>编号：</b>笔 / 线段 / 走势段 / 高一级走势段各自从 1 开始，按起点 K 线升序连续编号，全样本不跳号；编号仅本图有效。`+
+  `<br><b>时间戳：</b>格式 <code>YYYY-MM-DD HH:MM</code>，K 线序号从 0 开始，与数据数组一致。`+
+  `<br><b>交互：</b>滚轮以光标为锚缩放（缩放后光标下那根 K 线不跑偏）、拖动平移、双击复位；`+
+  `每根不足 ${BAR_MODE_STEP}px 时按像素列聚合（开/高/低/收 与均量），放大后切回逐根绘制；重绘用 requestAnimationFrame 合并。`+
+  `<br><b>未完成段：</b>末段（线段 #${D.meta.tent_seg} / 走势段 #${D.meta.tent_rung}）标 tentative，仍参与绘图与编号。`+
+  `<br><b>引导段：</b>走势段首段起点前的 ${D.stats.lead_segs} 条线段按定稿口径只作引导，不构成走势段（本图以“引导段”标出）。`;
+
+renderCards();renderCompare();renderChecks();renderRungs();renderSegs();renderPivots();resize();
+</script>
+</body>
+</html>

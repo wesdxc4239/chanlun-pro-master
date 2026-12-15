@@ -19,3 +19,18 @@ _work/*
 !_work/sh999999_2015.csv
 !_work/sh999999_full.csv
 !_work/sz399001_full.csv
+
+# 对账图可复现所需：数据 + 生成器 + 模板（out/ 产物不入库，用它们重生成）
+!_work/sh000001_1m.csv
+!_work/make_struct_report.py
+!_work/struct_template.html
+!_work/struct_metrics.py
+
+# 交接与参考材料不纳入版本管理（体积大、非代码）：main/、.trae/
+main/
+.trae/
+
+# ref/ 只保留测试夹具（tests/test_chanbei_v8.py 用到）
+ref/*
+!ref/fixture_v8.json
+!ref/golden_v8.json
