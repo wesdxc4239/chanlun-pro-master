@@ -101,18 +101,20 @@ python -m venv .venv
 
 ## 5. 提交记录
 
-| 组 | 内容 | 说明 |
+| 提交 | 内容 | 说明 |
 |---|---|---|
-| 1 | `src/chanstruct/*`（结构层） | 回退到定稿；含 `gapfix.py`、`viz.py` 的删除 |
-| 2 | `divergence_v9.py`、`level_chain.py`、`src/chanbei/**` | 背驰层与级别链 |
-| 3 | `tests/**`、`ref/fixture_v8.json`、`ref/golden_v8.json` | 89 例回归 |
-| 4 | `tools/**`、`divmon_test/**` | 校验与监控自测 |
-| 5 | `_work/make_struct_report.py`、`struct_template.html`、`struct_metrics.py`、`sh000001_1m.csv`、`.gitignore` | 对账图可复现 |
-| 6 | `docs/handover_20261215.md`、`docs/MANIFEST.md` | 交接文档 |
+| `84eb3d68` | `src/chanstruct/*`（19 个结构文件） | 回退到定稿；含 `gapfix.py`、`viz.py` 的删除 |
+| `a541e84e` | `divergence_v9.py`、`level_chain.py`、`src/chanbei/**`（21 个文件） | 背驰层与级别链 |
+| `22d7a322` | `tests/**` + `ref/fixture_v8.json`、`ref/golden_v8.json`（14 个） | 89 例回归 |
+| `ad244ef8` | `tools/**`、`divmon_test/**`（12 个） | 校验与监控自测 |
+| `f045e7fd` | `_work/make_struct_report.py`、`struct_template.html`、`struct_metrics.py`、`sh000001_1m.csv`、`.gitignore`（5 个） | 对账图可复现 |
+| `bb8ea61c` | `docs/handover_20261215.md`、`docs/MANIFEST.md`（2 个） | 交接文档 |
 
-实际提交哈希见 `git log`（若用 dulwich 创建，`git` 客户端上同样可见）。
-推送：
+`HEAD = bb8ea61c`。远端 `origin/main` 仍为 `e4eda6e`（未推送成功，原因见交接文档第 4 节）。
+
+推送（需在装有 git 且 SSH 公钥已登记到 gitcode 的机器上执行）：
 
 ```powershell
-git push origin main        # 需要在装有 git 且 SSH 公钥已登记到 gitcode 的机器上执行
+git log --oneline -6      # 确认 bb8ea61c 在列
+git push origin main
 ```
