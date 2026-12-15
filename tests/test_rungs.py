@@ -1,11 +1,12 @@
 """第1级走势段（chanstruct.rungs）与唯一中枢口径的回归测试。
 
 生产口径：上证日线自 2014-01-02 预热，线段中枢从 2015-06-12 起算。
-锁住三件事：
-1) 2018-10-19→2019-04-08 三段构成的中枢确实存在（P1，横跨 S1~S2）；
+本文件已随线段新口径升级（无缺口不再要求反向分型；单笔尖峰可作连接笔），
+锁住四件事：
+1) 2018-10-19→2019-04-08 三段构成的中枢确实存在（P1）；
 2) 中枢区间严格等于“前三根线段的 min(高) / max(低)”，不随后续延伸重算；
-3) 走势段为 8 段（首段起点取第一个线段特征序列分型的极值点，即 2015-06-12 的 5178.19），
-   确认分界仍只有 2021-02-18 与 2024-02-05 两个；末段覆盖到最后一条线段。
+3) 走势段首尾相连、涨跌交替、覆盖到最后一条线段；
+4) 走势段切点是否确认，只由“中枢封口段是否正好落在该切点”决定。
 """
 from pathlib import Path
 
@@ -46,17 +47,19 @@ def _pivot_by_seg(snap, seg_start: int):
 
 def test_pivot_start_dt_skips_warmup(snap):
     """2015-06-12 之前的线段只作预热，不参与形成中枢。"""
-    assert snap["pivots"][0]["seg_start"] == 3
-    assert _day(snap["segments"][3]["start"]) == START_DT
+    first = snap["pivots"][0]
+    assert _day(snap["segments"][first["seg_start"]]["start"]) == START_DT
+    assert all(_day(s["start"]) < START_DT
+               for s in snap["segments"][:first["seg_start"]])
 
 
 def test_2018_pivot_exists(snap):
     """2018 三段的上/下/上必须构成一个独立中枢。"""
-    p = _pivot_by_seg(snap, 12)
-    assert (p["seg_start"], p["seg_end"]) == (12, 14)
-    assert p["zg"] == pytest.approx(2703.51, abs=EPS)
-    assert p["zd"] == pytest.approx(2449.20, abs=EPS)
-    assert p["leave_seg"] == 15                 # 封口段是线段 15（2019-08-06 的回抽）
+    p = next(x for x in snap["pivots"]
+             if x["zg"] == pytest.approx(2703.51, abs=EPS)
+             and x["zd"] == pytest.approx(2449.20, abs=EPS))
+    assert (p["seg_start"], p["seg_end"]) == (15, 17)
+    assert p["leave_seg"] == 18                 # 封口段是 2019-08-06 的回抽
     tp = p["evidence"]["third_point"]
     assert tp["kind"] == "buy3"
     assert tp["price"] == pytest.approx(2733.92, abs=EPS)
@@ -79,35 +82,49 @@ def test_pivot_zone_is_locked_by_first_three_segments(snap):
         assert p["zg"] > p["zd"]
 
 
-def test_rungs_are_eight_and_cross_rung_pivot(snap):
+def test_rungs_cover_segments_and_alternate(snap):
     rs = snap["rungs"]
-    assert len(rs) == 8
+    assert len(rs) == 7
     assert [_day(r["start"]["dt"]) for r in rs] == [
-        "2015-06-12", "2016-03-01", "2018-01-29", "2019-01-04",
-        "2021-02-18", "2022-04-27", "2023-05-09", "2024-02-05",
+        "2015-06-12", "2016-03-01", "2018-01-29", "2020-01-14",
+        "2021-09-14", "2024-02-05", "2025-12-16",
     ]
-    # 首段起点 = 第一个线段特征序列分型的极值点（S3 顶 5178.19），首段为下跌
+    # 首段起点 = 第一个线段特征序列分型的极值点（5178.19），首段为下跌
     assert rs[0]["direction"] == "down"
-    assert (rs[0]["seg_start"], rs[0]["seg_end"]) == (3, 5)
-    # P1（S12~S14）横跨走势段 R3（S11~S13）与 R4（S14~S18）
-    s1, s2 = rs[2], rs[3]
-    assert (s1["seg_start"], s1["seg_end"]) == (11, 13)
-    assert (s2["seg_start"], s2["seg_end"]) == (14, 18)
+    assert (rs[0]["seg_start"], rs[0]["seg_end"]) == (4, 6)
+    # P0 横跨多条走势段，且中枢区间锁定在前三根
+    p0 = snap["pivots"][0]
+    assert p0["seg_start"] < rs[0]["seg_end"] < p0["seg_end"]
     # 红线：首尾相连、涨跌交替，末段覆盖到最后一条线段
     for a, b in zip(rs, rs[1:]):
         assert b["seg_start"] == a["seg_end"] + 1
         assert b["start"]["price"] == pytest.approx(a["end"]["price"], abs=1e-9)
         assert a["direction"] != b["direction"]
     assert rs[-1]["seg_end"] == len(snap["segments"]) - 1
-    assert all(r["seg_end"] - r["seg_start"] + 1 >= 2 for r in rs)
+    assert all(r["seg_end"] - r["seg_start"] + 1 >= 3 for r in rs)
 
 
-def test_only_two_confirmed_cuts(snap):
-    confirmed = [r for r in snap["rungs"] if r["cut"]["status"] == "confirmed"]
-    assert [_day(r["end"]["dt"]) for r in confirmed] == ["2021-02-18", "2024-02-05"]
-    kinds = [r["cut"]["kind"] for r in confirmed]
-    assert kinds == ["buy", "sell"]
-    assert "三买 3312.72" in confirmed[0]["cut"]["reason"]
-    assert "三卖 3174.27" in confirmed[1]["cut"]["reason"]
-    # 末段仍在生长
+def test_cuts_follow_pivot_closes(snap):
+    """切点确认只由中枢封口段是否落在该切点决定；末段永远未确认。"""
+    for r in snap["rungs"][:-1]:
+        p = next((x for x in snap["pivots"]
+                  if x["evidence"].get("close_seg") == r["seg_end"]
+                  and x["evidence"].get("third_point")), None)
+        assert (r["cut"]["status"] == "confirmed") == (p is not None), (
+            f"R{r['idx']} cut 状态与中枢封口不一致")
+        if p is not None:
+            assert r["cut"]["pivot"] == p["idx"]
     assert snap["rungs"][-1]["tentative"] is True
+    assert snap["rungs"][-1]["cut"]["status"] == "unconfirmed"
+
+
+def test_pivots_single_owner_and_levels_stable(snap):
+    """同一线段不得被两个中枢共用；级别标签不得随生长漂移。"""
+    ps = snap["pivots"]
+    assert len({p["seg_start"] for p in ps}) == len(ps)
+    for a, b in zip(ps, ps[1:]):
+        assert a["seg_end"] < b["seg_start"]
+        assert a["leave_seg"] <= b["seg_start"]
+    assert len({s["level"] for s in snap["segments"]}) == 1
+    assert len({p["level"] for p in ps}) == 1
+    assert len({r["level"] for r in snap["rungs"]}) == 1
