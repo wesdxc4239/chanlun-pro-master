@@ -11,18 +11,14 @@ from .config import ChanConfig
 from .demo import build_demo_bars, build_wave_bars
 from .engine import ChanEngine
 from .feed import CsvBarFeed
-from .viz import write_html
 
 
 def cmd_run(args: argparse.Namespace) -> int:
     cfg = ChanConfig.from_yaml(open(args.config, encoding="utf-8").read()) if args.config else ChanConfig()
     bars = list(CsvBarFeed(args.csv, symbol=args.symbol, freq=args.freq))
     snap = ChanEngine(cfg).rebuild(bars)
-    if args.out.endswith(".html"):
-        write_html(snap, args.out, title=f"{args.symbol or os.path.basename(args.csv)} 缠论结构")
-    else:
-        with open(args.out, "w", encoding="utf-8") as fh:
-            json.dump(snap.to_dict(), fh, ensure_ascii=False, indent=2)
+    with open(args.out, "w", encoding="utf-8") as fh:
+        json.dump(snap.to_dict(), fh, ensure_ascii=False, indent=2)
     print(f"config_hash={snap.config_hash} bars={snap.bar_count} bis={len(snap.bis)} "
           f"segments={len(snap.segments)} pivots={len(snap.pivots)} signals={len(snap.signals)}")
     return 0
@@ -37,9 +33,8 @@ def cmd_demo(args: argparse.Namespace) -> int:
     )
     for name, title, bars in jobs:
         snap = ChanEngine(cfg).rebuild(bars)
-        path = os.path.join(args.out, f"chanstruct_{name}.html")
-        write_html(snap, path, title=title)
-        print(f"{path}  bars={snap.bar_count} bis={len(snap.bis)} segments={len(snap.segments)}")
+        print(f"{name}: {title}  bars={snap.bar_count} "
+              f"bis={len(snap.bis)} segments={len(snap.segments)}")
     return 0
 
 

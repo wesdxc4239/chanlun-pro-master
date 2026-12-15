@@ -133,6 +133,12 @@ class SegmentBuilder:
                 self.cur_dir = self.bis[self.cur_start].direction
             found = self._find_end()
             if found is None:
+                # 单笔尖峰无法成段：只作连接笔，下一段从紧随其后的反向笔起算。
+                up = self.cur_dir == "up"
+                if self.cur_start + 1 < len(self.bis) and self._leading_spike(self.cur_start, up):
+                    self.cur_start += 1
+                    self.cur_dir = self.bis[self.cur_start].direction
+                    continue
                 break
             k, case, meta = found
             seg = self._make(self.cur_start, k, case=case, meta=meta)
@@ -147,64 +153,193 @@ class SegmentBuilder:
 
     # ---- 端点搜索 ----
     def _find_end(self):
-        """合并序列 + 全部连续三元素扫描，返回 (终点笔下标, case, meta)。"""
+        """逐候选端点扫描，返回 (终点笔下标, case, meta)。
+
+        候选端点只取同向笔（与线段方向一致），按时间从早到晚；一旦命中即结束。
+        """
         s = self.cur_start
         up = self.cur_dir == "up"
-        elems = self._elements(s)
-        if len(elems) < 3:
-            return None
-        for i in range(1, len(elems) - 1):
-            x1 = elems[i - 1]
-            x2, j = self._merge_23(elems, i, up)
-            if j >= len(elems):
-                break
-            x3 = elems[j]
-            hit = (x2.high > x1.high and x2.high > x3.high) if up else (
-                x2.low < x1.low and x2.low < x3.low)
-            if not hit:
+        for k in range(s + 2, len(self.bis), 2):
+            ctx = self._build_ctx(s, k, up)
+            res = self._resolve_end(s, k, up, ctx, k)
+            if res is None:
                 continue
-            k = x2.bi_idx - 1
-            if not self._segment_ok(s, k, up):
+            # 起始单笔是孤峰时，若紧随其后的反向笔已能独立成段，则本段应让位于它。
+            if (self._leading_spike(s, up)
+                    and self._has_inner_segment(s, res[0], up)):
                 continue
-            gap = self._gap(x1, x2, up)
-            limit = x2.high if up else x2.low
-            if not self._reverse_confirm(x2.bi_idx, up, gap, limit):
-                continue
-            if not self._next_ok(k, up):
-                continue
-            return k, ("case2" if gap else "case1"), {
-                "rule": ("缺口后反向分型确认：严档（三元素两两无包含）" if gap
-                         else "无缺口分型直接确认：宽档（仅审二三元素）"),
-                "gap": gap,
-                "elements": [x1.to_dict(), x2.to_dict(), x3.to_dict()],
-                "merged_tail": [x2.to_dict(), x3.to_dict()],
-                "confirm_bar": self._confirm_bar(x3),
-            }
+            return res
         return None
+
+    def _leading_spike(self, s: int, up: bool) -> bool:
+        """起始同向笔是否是孤峰：比随后两条同向笔终点更极端。"""
+        if s + 4 >= len(self.bis):
+            return False
+        p0 = self.bis[s].end.price
+        p2 = self.bis[s + 2].end.price
+        p4 = self.bis[s + 4].end.price
+        return (p0 > p2 and p0 > p4) if up else (p0 < p2 and p0 < p4)
+
+    def _has_inner_segment(self, s: int, e: int, up: bool) -> bool:
+        """紧随起始笔之后的反向笔能否独立成段（至少 5 笔，避免把 3 笔回抽当段）。"""
+        t = s + 1
+        if t + 4 >= e:
+            return False
+        for u in range(t + 4, e, 2):
+            ctx = self._build_ctx(t, u, not up)
+            if ctx is None:
+                continue
+            if self._check_case1(ctx) is not None or self._check_case2(ctx) is not None:
+                return True
+        return False
 
     def _elements(self, s: int) -> List[FeatureElement]:
         """本方向的特征序列（与线段反向的笔）。"""
         return [_fe(self.bis[i], k) for k, i in enumerate(range(s + 1, len(self.bis), 2))]
 
-    def _gap(self, e1: FeatureElement, e2: FeatureElement, up: bool) -> bool:
-        """特征序列缺口：经典区间不重叠，且必须在元素边界处存在真实的K线缺口。
+    def _build_ctx(self, s: int, k: int, up: bool) -> Optional[Dict[str, Any]]:
+        """候选端点 k 的特征序列上下文。
 
-        Q5 口径：缺口指“相邻两根K线之间存在无交易价格区间”。这里在两个特征元素的
-        边界（第一元素末根K线之后、第二元素首根K线之前）各查一对相邻K线；
-        若区间带被中间的K线填补，则该处不算缺口，按无缺口（宽档）处理。
+        e1 / e2 / e3 与 tail 一律保留原始元素；tail 从 e2 起做包含合并得到 merged，
+        只用于判定分型。分型中项必须由 e2 自己承载极值，防止并入后面更高的笔把顶点
+        凭空抬高（上证 2023-03-07）。
         """
-        if not _has_gap(e1, e2, up):
-            return False
-        if not self.bars or not e1.src or not e2.src:
-            return True
+        elems = self._elements(s)
+        idx = (k - s) // 2
+        if idx < 1 or idx + 1 >= len(elems):
+            return None
+        e1, e2, e3 = elems[idx - 1], elems[idx], elems[idx + 1]
+        tail = elems[idx:]
+        merged = merge_elements(tail, up)
+        middle = merged[0] if merged else e2
+        gap = self._gap(e1, e2, up)
+        if up:
+            closed = (e3.low <= e1.high) if self.cfg.gap_close_rule == "e3_low_le_e1_high" \
+                else is_contained(e2.high, e2.low, e3.high, e3.low)
+        else:
+            closed = (e3.high >= e1.low) if self.cfg.gap_close_rule == "e3_low_le_e1_high" \
+                else is_contained(e2.high, e2.low, e3.high, e3.low)
+        # 分型中项必须由 e2 自己承载极值：并入后面更高的笔会把顶点凭空抬高。
+        carrier = middle.bi_idx == e2.bi_idx
+        if len(merged) < 2 or not carrier:
+            fractal = False
+        elif up:
+            # 反向必须真的跌破中项原始低点，否则只是中继不是转折（上证 2023-03-07）。
+            fractal = (middle.high > e1.high and middle.high > merged[1].high
+                       and min(el.low for el in tail[1:]) < e2.low)
+        else:
+            fractal = (middle.low < e1.low and middle.low < merged[1].low
+                       and max(el.high for el in tail[1:]) > e2.high)
+        return {
+            "s": s, "e": k, "up": up,
+            "e1": e1, "e2": e2, "e3": e3, "tail": tail,
+            "merged_tail": merged,
+            "middle": middle,
+            "gap": gap,
+            "gap_closed": bool(gap and closed),
+            "prefold": bool(gap and not closed),
+            "fractal": fractal,
+        }
 
-        def _jump(i: int) -> bool:
-            if i < 0 or i + 1 >= len(self.bars):
-                return False
-            a, b = self.bars[i], self.bars[i + 1]
-            return (b.low > a.high) if up else (b.high < a.low)
+    def _check_case1(self, ctx: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        """无缺口：分型成立即终结，只审第二、三元素（中项保持原始区间）。"""
+        if ctx is None or ctx["gap"] or not ctx["fractal"]:
+            return None
+        return self._meta(ctx, "case1", "无缺口：分型成立即终结（仅审第二、三元素）")
 
-        return _jump(e1.src[-1]) or _jump(e2.src[0] - 1)
+    def _check_case2(self, ctx: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        """有缺口：需反向特征序列分型确认；缺口未封闭时把中项后的同向笔并入反向序列。"""
+        if ctx is None or not ctx["gap"] or not ctx["fractal"]:
+            return None
+        if not self._reverse_fractal(ctx["e"], ctx["up"], ctx["prefold"]):
+            return None
+        return self._meta(ctx, "case2", "缺口后反向分型确认（严档：三元素两两无包含）")
+
+    def _check_break2(self, k: int, up: bool, s: int = 0):
+        """笔破坏第二条通道：转折点后三笔，第三笔越过第一笔结束位置即确认。
+
+        只在 k 已不是段内同向极值时成立（k 仍创新高/新低说明线段还在延伸）。
+        返回 (真实端点笔下标, "break2", meta)；真实端点是 k 之前更极端的同向笔。
+        """
+        if not self.cfg.segment_allow_break_confirm:
+            return None
+        if k + 3 >= len(self.bis):
+            return None
+        a1, a2, a3 = self.bis[k + 1], self.bis[k + 2], self.bis[k + 3]
+        want = "down" if up else "up"
+        if a1.direction != want or a2.direction != self.bis[k].direction \
+                or a3.direction != want:
+            return None
+
+        best, best_k = None, None
+        for i in range(k, s - 1, -2):
+            if i < 0 or self.bis[i].direction != self.bis[k].direction:
+                break
+            px = self.bis[i].end.price
+            if best is None or ((px > best) if up else (px < best)):
+                best, best_k = px, i
+        if best_k is None or best_k >= k:
+            return None
+        if not self._segment_ok(s, best_k, up):
+            return None
+
+        first_end = a1.end.price
+        third_end = a3.end.price
+        if not ((third_end < first_end) if up else (third_end > first_end)):
+            return None
+
+        cross_bar = None
+        if self.bars:
+            lo = min(a3.start.extreme_src, a3.end.extreme_src)
+            hi = max(a3.start.extreme_src, a3.end.extreme_src)
+            for i in range(max(0, lo), min(hi, len(self.bars) - 1) + 1):
+                bar = self.bars[i]
+                if (bar.low < first_end) if up else (bar.high > first_end):
+                    cross_bar = i
+                    break
+        if cross_bar is None:
+            cross_bar = a3.confirmed_at
+
+        meta = {
+            "rule": "笔破坏：转折点后三笔，第三笔越过第一笔结束位置",
+            "gap": False,
+            "elements": [a1.to_dict(), a2.to_dict(), a3.to_dict()],
+            "merged_tail": [],
+            "confirm_bar": cross_bar,
+            "first_leg_end": first_end,
+            "cross_bar": cross_bar,
+            "third_confirmed_at": a3.confirmed_at,
+        }
+        return best_k, "break2", meta
+
+    def _resolve_end(self, s: int, k: int, up: bool, ctx, kk: int):
+        if not self._segment_ok(s, k, up) or not self._next_ok(k, up):
+            return self._check_break2(k, up, s)
+        c1 = self._check_case1(ctx)
+        if c1 is not None:
+            return k, "case1", c1
+        c2 = self._check_case2(ctx)
+        if c2 is not None:
+            return k, "case2", c2
+        return self._check_break2(k, up, s)
+
+    def _meta(self, ctx: Dict[str, Any], case: str,
+              rule: str) -> Dict[str, Any]:
+        return {
+            "rule": rule,
+            "gap": ctx["gap"],
+            "gap_closed": ctx["gap_closed"],
+            "prefold": ctx["prefold"],
+            "elements": [ctx["e1"].to_dict(), ctx["e2"].to_dict(),
+                         ctx["e3"].to_dict()],
+            "merged_tail": [el.to_dict() for el in ctx["merged_tail"]],
+            "confirm_bar": self._confirm_bar(ctx["e3"]),
+            "case": case,
+        }
+
+    def _gap(self, e1: FeatureElement, e2: FeatureElement, up: bool) -> bool:
+        """特征序列缺口：第一、第二元素价格区间严格不重叠。"""
+        return _has_gap(e1, e2, up)
 
     def _merge_23(self, elems: List[FeatureElement], i: int, up: bool):
         """按口径合并第二、第三元素，直到二者无包含；第一元素不参与。"""
@@ -215,48 +350,40 @@ class SegmentBuilder:
             j += 1
         return x2, j
 
-    def _reverse_confirm(self, after: int, up: bool, strict: bool, limit: float) -> bool:
-        """相邻反向特征序列分型是否成立，且原分型极值在确认前未被原始价格越过。
+    def _reverse_fractal(self, e: int, up: bool, prefold: bool) -> bool:
+        """反向特征序列分型是否成立（缺口后的严档确认）。
 
-        after : 候选分型第二元素所在笔；其后的反向笔构成确认序列。
-        strict: 缺口后的严档（三元素两两无包含）；否则宽档（只审二、三元素）。
-        limit : 候选分型极值。确认完成前若反向原始笔已越过它，该分型作废。
-
-        level="seg2"（走势段层）不做相邻反向分型确认：走势段直接由线段结构特征序列
-        分型切分，分型成立即终结，避免反向确认把已经成立的分型误判为不成立而把走势段
-        拖长（这正是 09-18→09-23、11-10→11-12 两个走势段未能拆开的直接原因之一）。
+        e       : 候选端点笔；其后的反向笔构成确认序列。
+        prefold : 缺口未封闭时，把中项后的同向笔并入反向序列首元素。
+        严档要求三个（合并后的）元素两两无包含；确认前若原始价格已越过端点极值，
+        该分型作废。
         """
         if self.level == "seg2":
             return True
-        bis = self.bis
-        seq = [_fe(bis[i], k) for k, i in enumerate(range(after + 1, len(bis), 2))]
+        seq = [_fe(self.bis[i], t)
+               for t, i in enumerate(range(e + 2, min(len(self.bis), e + 11), 2))]
+        if prefold and e + 1 < len(self.bis):
+            seq = [_fe(self.bis[e + 1], -1)] + seq
         if len(seq) < 3:
             return False
         merged = _merge_tracked(seq, up=not up, protect_first=True)
         if len(merged) < 3:
             return False
+        limit = self.bis[e].end.price
         for i in range(1, len(merged) - 1):
             a, b, c = merged[i - 1][0], merged[i][0], merged[i + 1][0]
-            if is_contained(b.high, b.low, c.high, c.low):
+            if is_contained(a.high, a.low, b.high, b.low):
                 continue
-            if strict and is_contained(a.high, a.low, b.high, b.low):
+            if is_contained(b.high, b.low, c.high, c.low):
                 continue
             ok = (b.low < a.low and b.low < c.low) if up else (
                 b.high > a.high and b.high > c.high)
             if not ok:
                 continue
-            # 只检查到承载分型极值的那一根原始笔：其后并入的笔属于下一段，不回改本段。
-            pos = next((t for t, el in enumerate(seq) if el.bi_idx == b.bi_idx), None)
-            if pos is None:
+            pos = next((t for t, el in enumerate(seq) if el.bi_idx == b.bi_idx), 0)
+            if (any(seq[t].high > limit for t in range(pos)) if up
+                    else any(seq[t].low < limit for t in range(pos))):
                 continue
-            # 只检查到“分型中项自身极值”之前：中项本身及其后并入的笔属于反转之后，
-            # 不再回改本段端点。
-            if up:
-                if any(seq[t].high > limit for t in range(pos)):
-                    return False
-            else:
-                if any(seq[t].low < limit for t in range(pos)):
-                    return False
             return True
         return False
 
