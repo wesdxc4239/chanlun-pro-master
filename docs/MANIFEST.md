@@ -110,11 +110,11 @@ python -m venv .venv
 | `f045e7fd` | `_work/make_struct_report.py`、`struct_template.html`、`struct_metrics.py`、`sh000001_1m.csv`、`.gitignore`（5 个） | 对账图可复现 |
 | `bb8ea61c` | `docs/handover_20261215.md`、`docs/MANIFEST.md`（2 个） | 交接文档 |
 
-`HEAD = bb8ea61c`。远端 `origin/main` 仍为 `e4eda6e`（未推送成功，原因见交接文档第 4 节）。
+`HEAD` 已推送到 `origin/main`（`git ls-remote` 核对一致，见交接文档第 4 节）。
 
-推送（需在装有 git 且 SSH 公钥已登记到 gitcode 的机器上执行）：
+推送（本机已用便携版 MinGit 完成，日后照常执行即可）：
 
 ```powershell
-git log --oneline -6      # 确认 bb8ea61c 在列
+git log --oneline -8
 git push origin main
 ```
