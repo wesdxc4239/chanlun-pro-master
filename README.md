@@ -11,6 +11,30 @@ K线 → 包含处理 → K线分型 → 笔 → 特征序列/缺口 → 线段
 
 每一层都以「口径显式、结果可复现」为前提：规格已冻结的语义固化为默认值，规格未覆盖的边界情况一律给出配置项与默认值，不做静默选择。
 
+## 背驰监测内核 v7.0（`chanbei`）
+
+按《缠论背驰系统_系统提示词_投放版_v7.0》重建的逐根监测内核，与上面的结构引擎相互独立：
+
+```
+K线 → 包含/分型/笔/中枢(confirm_bar) → 力度内核 → 逐根状态机 → 区间套 → 买卖点
+```
+
+力度固定为 `R = 0.45·r_amp + 0.35·r_speed + 0.20·r_ctr`，`r_speed ≡ r_amp·T_b/T_c`，
+不存在独立耗时项；`progress<1` 只允许 `SPEED_DECAY`，生长段永不 `CONFIRMED`。
+
+```bash
+# 逐根回放，输出三张表 + 当下行 + 诊断
+python -m chanbei run --csv 数据.csv --out out/v7_result.json --report out/v7_report.txt
+
+# 机器验收（golden / 前缀一致性 / 密度 / 结构源比例 / 完整性）
+python -m chanbei verify --csv 数据.csv --out out/v7_accept.json
+
+# 直接吃上游结构夹具（bars + bis + centers，字段 conf_bar / close_conf_bar）
+python -m chanbei run --fixture tests/fixtures/v7_fixture.json
+```
+
+设计文档：[docs/superpowers/specs/2026-11-29-chanbei-v7-design.md](docs/superpowers/specs/2026-11-29-chanbei-v7-design.md)。
+
 ## 特性
 
 - **七层链路完整**：包含处理、分型、笔、线段、线段中枢、走势段、背驰与买卖点。

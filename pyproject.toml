@@ -17,6 +17,7 @@ dev = ["pytest>=7.0"]
 
 [project.scripts]
 chanstruct = "chanstruct.cli:main"
+chanbei = "chanbei.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
