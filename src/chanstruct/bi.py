@@ -333,6 +333,10 @@ class BiBuilder:
         if stamp is not None and (new_conf is None or stamp > new_conf):
             new_conf = stamp
         bi.confirmed_at = new_conf
+        # 端点被改写后必须重算缺口笔标记：改点可能让一笔变成「1 根K的缺口笔」
+        # （bi927 11-04 15:00 -> 11-05 09:31 就是 repick 把终点挪到跳空低点造成的），
+        # 标记不刷新会被 3K 检查误判为真 3K 笔。
+        bi.is_gap_pen = self._is_struct_gap_pen(bi.start, bi.end)
         record_bi_endpoint_moved(
             self.audit, bi_idx=bi.idx, which=which,
             old=old_ep.to_dict(), new=fx.to_endpoint().to_dict(),
