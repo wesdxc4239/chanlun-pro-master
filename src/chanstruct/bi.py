@@ -26,7 +26,8 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .config import ChanConfig
-from .types import Bi, Fractal
+from .gates import AuditLog, record_bi_endpoint_moved
+from .types import Bi, Endpoint, Fractal
 
 PHASE_CONSTRUCT = "construct"
 PHASE_EXTEND = "extend"
@@ -73,10 +74,12 @@ def _more_extreme(new: Fractal, old: Fractal) -> bool:
 
 
 class BiBuilder:
-    def __init__(self, cfg: ChanConfig, bars: Optional[Sequence] = None):
+    def __init__(self, cfg: ChanConfig, bars: Optional[Sequence] = None,
+                 audit: Optional[AuditLog] = None):
         self.cfg = cfg
         self.bars = bars
         self.bis: List[Bi] = []
+        self.audit = audit
 
         self.start_fx: Optional[Fractal] = None
         self.end_fx: Optional[Fractal] = None
@@ -175,6 +178,26 @@ class BiBuilder:
         return best or self.end_fx
 
     # ---------------- 端点同步 ----------------
+    def _moved(self, bi: Bi, which: str, old_ep: Endpoint, fx: Fractal, reason: str) -> None:
+        """端点被改写到 `fx` 后，同步 `confirmed_at` 并记 BI_ENDPOINT_MOVED 事件。
+
+        `confirmed_at` 的语义是「不再可能被改写」，端点挪到更晚的分型之后，原值就早于
+        新端点的可见时点（CHK-013：bi104 conf=1262 而 end 在 1264）。因此取
+        `max(旧值, fx.confirmed_at/fx.born_at)`——只顺延，绝不回退（回退会把已经可见的
+        笔重新标成未确认，等于伪造更早的可见性）。
+        """
+        stamp = fx.confirmed_at if fx.confirmed_at is not None else fx.born_at
+        old_conf = bi.confirmed_at
+        new_conf = old_conf
+        if stamp is not None and (new_conf is None or stamp > new_conf):
+            new_conf = stamp
+        bi.confirmed_at = new_conf
+        record_bi_endpoint_moved(
+            self.audit, bi_idx=bi.idx, which=which,
+            old=old_ep.to_dict(), new=fx.to_endpoint().to_dict(),
+            old_confirmed_at=old_conf, new_confirmed_at=new_conf, reason=reason,
+        )
+
     def _relink_prev_end(self, fx: Fractal) -> None:
         """起点改到 fx 时，上一笔的终点同步跟过去（两笔共用一个端点）。"""
         if not self.bis:
@@ -182,10 +205,13 @@ class BiBuilder:
         bi = self.bis[-1]
         if bi.end.kind != fx.kind:
             return
+        old_ep = bi.end
         bi.end = fx.to_endpoint()
         bi.merged_span = fx.m_idx - bi.start.m_idx + 1
         bi.raw_span = fx.extreme_src - bi.start.extreme_src + 1
         bi.evidence["end_moved_to"] = fx.dt.date().isoformat()
+        if old_ep.m_idx != fx.m_idx or old_ep.price != fx.price:
+            self._moved(bi, "end", old_ep, fx, "relink_prev_end")
         self._repick_prev_start(bi)
 
     def _repick_prev_start(self, bi: Bi) -> None:
@@ -215,6 +241,7 @@ class BiBuilder:
                 best = f
         if best.m_idx == bi.start.m_idx:
             return
+        old_start, old_prev_end = bi.start, prev.end
         bi.start = best.to_endpoint()
         bi.merged_span = bi.end.m_idx - best.m_idx + 1
         bi.raw_span = bi.end.extreme_src - best.extreme_src + 1
@@ -223,6 +250,9 @@ class BiBuilder:
         prev.merged_span = best.m_idx - prev.start.m_idx + 1
         prev.raw_span = best.extreme_src - prev.start.extreme_src + 1
         prev.evidence["end_moved_to"] = best.dt.date().isoformat()
+        # 两笔端点都挪到了 best：两笔的 confirmed_at 都要顺延到 best 可见的那根 bar。
+        self._moved(bi, "start", old_start, best, "repick_prev_start")
+        self._moved(prev, "end", old_prev_end, best, "repick_prev_start")
 
     # ---------------- 成笔 ----------------
     def _make(self, start: Fractal, end: Fractal, confirmed_at: int) -> Bi:

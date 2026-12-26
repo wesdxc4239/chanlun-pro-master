@@ -17,10 +17,12 @@ from typing import Any, Dict, List, Sequence, Tuple
 
 import pytest
 
+from chanstruct.bi import BiBuilder
 from chanstruct.config import ChanConfig
 from chanstruct.engine import ChanEngine
 from chanstruct.feed import CsvBarFeed
 from chanstruct.gates import (
+    BI_ENDPOINT_MOVED,
     G1_SEGMENT_CHAIN,
     AuditLog,
     StructureGateError,
@@ -88,6 +90,23 @@ def chain_problems(segs: Sequence[Segment], bis: Sequence[Bi]) -> List[str]:
     return problems
 
 
+def timestamp_problems(bis: Sequence[Bi], segs: Sequence[Segment]) -> List[str]:
+    """确认时点不早于端点（CHK-013/014）。"""
+    problems: List[str] = []
+    for b in bis:
+        if b.confirmed_at is None:
+            problems.append(f"bi{b.idx} confirmed_at=None")
+        elif b.confirmed_at < b.end.extreme_src:
+            problems.append(f"bi{b.idx} confirmed_at={b.confirmed_at} < end.extreme_src={b.end.extreme_src}")
+    for s in segs:
+        if s.confirmed_at is None:
+            problems.append(f"seg{s.idx} confirmed_at=None")
+        elif s.confirmed_at < s.end.extreme_src:
+            problems.append(
+                f"seg{s.idx} confirmed_at={s.confirmed_at} < end.extreme_src={s.end.extreme_src}")
+    return problems
+
+
 FUZZ_WINDOW = 1200
 """fuzz 窗口长度：结构是因果的，局部窗口足以覆盖一次扰动的影响域，且使 90 组可在秒级跑完。"""
 
@@ -152,17 +171,24 @@ def test_segment_chain_invariants(name):
     assert chain_problems(segs, eng.bi.bis) == []
 
 
+@pytest.mark.parametrize("name", CSVS)
+def test_confirmed_at_not_before_endpoint(name):
+    eng = _engine(name)
+    assert timestamp_problems(eng.bi.bis, eng.segments.segments) == []
+
+
 # ------------------------------------------------------------------ fuzz
 @pytest.mark.parametrize("kind", ["delete", "duplicate", "raise_open"])
 @pytest.mark.parametrize("group", range(30))
 def test_fuzz_chain_invariants(kind, group):
-    """扰动后链不变量仍成立（链连续性由切分路径保证，不依赖数据规整）。
+    """扰动后链与时间戳不变量仍成立（链连续性由切分路径保证，不依赖数据规整）。
 
-    少数窗口（本次 2/90）在 1200 根内一段都没确认，此时链断言为空转；
+    少数窗口（本次 2/90）在 1200 根内一段都没确认，此时链断言为空转，时间戳断言仍然生效；
     fuzz 是否真的动到结构由 `test_fuzz_mutations_are_consequential` 单独兜底。
     """
     eng = _fuzz_engine(kind, group)
     assert chain_problems(eng.segments.segments, eng.bi.bis) == []
+    assert timestamp_problems(eng.bi.bis, eng.segments.segments) == []
 
 
 def test_fuzz_mutations_are_consequential():
@@ -256,4 +282,37 @@ def test_gate_wired_into_segment_builder(monkeypatch):
     assert builder.audit is audit
 
 
-# 时间戳不变量见 PR1-2 提交。
+# ------------------------------------------------------------------ 时间戳（PR1-2）
+def test_bi_endpoint_moved_events_are_recorded_and_monotonic():
+    eng = _engine("sh000001_1m")
+    moves = [e for e in eng.audit_events if e["code"] == BI_ENDPOINT_MOVED]
+    assert moves, "样例数据应产生 BI_ENDPOINT_MOVED（端点重锚）事件"
+    for ev in moves:
+        assert ev["action"] == "endpoint_moved"
+        assert ev["detail"]["which"] in {"end", "start"}
+        d = ev["detail"]
+        assert d["confirmed_at_after"] is not None
+        if d["confirmed_at_before"] is not None:
+            assert d["confirmed_at_after"] >= d["confirmed_at_before"], "confirmed_at 只许顺延"
+        assert d["confirmed_at_after"] >= d["to"]["extreme_src"], "改后仍早于新端点"
+        assert ev["bar"] == d["to"]["extreme_src"]
+
+
+def test_state_dict_exports_audit_events():
+    eng = _engine("sh000001_1m")
+    state = eng.state_dict()
+    assert "audit_events" in state
+    assert state["audit_events"] == eng.audit_events
+    assert not [e for e in eng.audit_events if e["code"] == G1_SEGMENT_CHAIN], \
+        "样本数据不应触发线段链门（触发即结构已坏）"
+
+
+def test_timestamp_counterexample_without_fix(monkeypatch):
+    """反例：把 PR1-2 的时间戳同步关掉，同一断言必须变红（全样本改前 14 例）。"""
+    monkeypatch.setattr(BiBuilder, "_moved", lambda *a, **k: None)
+    bars = _bars("sh000001_1m")[:6000]
+    eng = ChanEngine(ChanConfig(), symbol="no-fix")
+    eng.rebuild(bars)
+    problems = timestamp_problems(eng.bi.bis, eng.segments.segments)
+    assert problems, "关掉时间戳同步后仍无违例，说明该断言没有判别力"
+    assert [e for e in eng.audit_events if e["code"] == BI_ENDPOINT_MOVED] == []

@@ -36,7 +36,7 @@ class ChanEngine:
         self.audit = AuditLog()
         self.inclusion = InclusionProcessor(self.cfg)
         self.fractals = FractalDetector(self.cfg, self.bars)
-        self.bi = BiBuilder(self.cfg, self.bars)
+        self.bi = BiBuilder(self.cfg, self.bars, audit=self.audit)
         self.segments = SegmentBuilder(self.cfg, self.cfg.level, self.bars, audit=self.audit)
         self.pivots = PivotBuilder(self.cfg, self.cfg.level, self.bars)
         self.rungs = RungBuilder(self.cfg, self.cfg.level, self.bars)
@@ -46,7 +46,10 @@ class ChanEngine:
 
     @property
     def audit_events(self) -> List[Dict[str, Any]]:
-        """结构门禁产生的事件（PR1：仅线段链门 G1；为空表示无违规）。"""
+        """结构事件（PR1）：线段链门 G1 的阻断记录 + 笔端点重锚 BI_ENDPOINT_MOVED。
+
+        门禁类事件为空表示无违规；BI 事件正常存在（端点重锚是合法结构行为）。
+        """
         return self.audit.to_list()
 
     # ---- 增量 ----
