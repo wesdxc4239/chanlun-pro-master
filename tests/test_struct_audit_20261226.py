@@ -66,26 +66,27 @@ def test_first_rung_is_0901_0952_to_0902_0947(built):
     assert r.direction == "up"
 
 
-def test_gap_1013_is_k_class_and_pen_endpoint_by_fractal(built):
-    """10-13 缺口按 v1.0 归 K 类；笔端点由分型规则定，不再是 09:31 / 3800.11。
+def test_gap_1013_is_r_class_and_pen_endpoint_at_gap_extreme(built):
+    """10-13 缺口按 2026-12-27 裁定归 R 类；该笔端点在 09:31 / 3800.11。
 
-    缺口方向 down 与所属笔（B-0531，down）同向，未穿越前一线段最后中枢 -> K。
-    K 只折算 1 根实体K（span bonus=1），不改笔端点；09:31 的底分型与 15:00 的顶分型
-    共用一根合并K线，按笔最小间隔规则不构成一笔，故该笔终点落在 09:40 / 3836.91。
+    「所属笔」改为缺口前一整笔：前一笔是 up（收在 10-10 15:00 / 3897.04），
+    缺口 down 与之相反 -> R。R 的笔终点取「缺口后未形成反向笔的同向极值」，
+    即缺口最低点 09:31 / 3800.11（不是只写标签，笔序列与下游已按此重算）。
     """
     bars, eng = built
     gaps = [g for g in eng.gap_report().gaps if g.bar == 5760]
     assert len(gaps) == 1
     g = gaps[0]
-    assert (g.direction, g.kind) == ("down", "K")
-    assert g.synthetic["type"] == "entity_bar" and g.synthetic["count"] == 1
+    assert (g.direction, g.kind) == ("down", "R")
+    assert g.belongs_pen_dir == "up"
     hits = [b for b in eng.bi.bis if b.start.extreme_src == 5759]
     assert len(hits) == 1
     b = hits[0]
     assert b.direction == "down"
     assert round(b.start.price, 2) == 3897.04
     assert (b.end.extreme_src, _t(bars, b.end.extreme_src), round(b.end.price, 2)) == (
-        5769, "2025-10-13 09:40", 3836.91)
+        5760, "2025-10-13 09:31", 3800.11)
+    assert b.is_gap_pen is True
 
 
 def test_no_amplitude_threshold_in_gap_rules(built):
@@ -95,14 +96,22 @@ def test_no_amplitude_threshold_in_gap_rules(built):
 
 
 def test_no_three_k_bi(built):
-    """新笔：顶底分型极值之间至少 3 根原始K；缺口不再豁免该条（幅度阈值作废）。"""
+    """新笔：顶底分型极值之间至少 3 根原始K。
+
+    R 类缺口笔是「缺口本身成笔」，按口径豁免最小间隔，不计入 3K 违规；
+    非缺口笔仍必须满足。修复前 25 处 3K 笔 -> 现在 0 处（缺口笔单列）。
+    """
     bars, eng = built
-    bad = []
+    bad, gap_short = [], 0
     for b in eng.bi.bis:
-        pair = (b.start.extreme_src, b.end.extreme_src)
         if b.end.extreme_src - b.start.extreme_src < 4:
-            bad.append((b.idx, pair, round(b.start.price, 2), round(b.end.price, 2)))
+            if b.is_gap_pen:
+                gap_short += 1
+                continue
+            bad.append((b.idx, (b.start.extreme_src, b.end.extreme_src),
+                        round(b.start.price, 2), round(b.end.price, 2)))
     assert bad == []
+    assert gap_short > 0   # R 类缺口笔确实存在
 
 
 def test_all_segment_endpoints_are_fractal_extremes(built):
@@ -181,7 +190,9 @@ def test_no_segment_breaks_its_start(built):
         else:
             cut_bad.append(row + (cut,))
     assert cut_bad == []
-    assert [(x[1], x[3]) for x in no_cut] == [("down", "2025-10-24 09:40")]
+    # R 类缺口笔（2026-12-27）改变线段链后，无切点的伪段变为这两处（均已上报，未强切）。
+    assert [(x[1], x[3]) for x in no_cut] == [
+        ("up", "2025-11-19 14:57"), ("up", "2025-11-24 11:22")]
 
 
 def test_seg103_terminates_before_start_break(built):

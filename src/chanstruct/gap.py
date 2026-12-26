@@ -144,6 +144,11 @@ class GapClassifier:
             for p in self.pens if self._get(p, "start_src") is not None
         )
         self._pens_by_idx = {self._get(p, "idx"): p for p in self.pens}
+        self._pens_by_end = {}
+        for p in self.pens:
+            e = self._get(p, "end_src")
+            if e is not None:
+                self._pens_by_end.setdefault(e, p)
         self._pen_starts = [x[0] for x in self._pens_by_start]
         self._centers_sorted = sorted(
             (self._get(c, "confirmed_at") if self._get(c, "confirmed_at") is not None
@@ -172,6 +177,18 @@ class GapClassifier:
 
     def _prev_pen(self, pen: Any) -> Optional[Any]:
         return self._pens_by_idx.get(self._get(pen, "idx", -10**9) - 1)
+
+    def _pen_before_gap(self, bar: int, as_of: Optional[int]) -> Optional[Any]:
+        """「所属笔」= 缺口前的一整笔（2026-12-27 裁定，取代「包含缺口后一根K的笔」）。
+
+        1) 有笔恰好结束在缺口前一根 K -> 取该整笔（笔间缺口，如 10-13：up 笔收在 5759）；
+        2) 否则缺口在笔内部 -> 取包含缺口前一根 K 的那一笔（仍在运行的前一笔）。
+        """
+        prev_bar = bar - 1
+        p = self._pens_by_end.get(prev_bar)
+        if p is not None and (as_of is None or self._get(p, "start_src", 0) <= as_of):
+            return p
+        return self._pen_at(prev_bar, as_of)
 
     def _owning_segment(self, bar: int) -> Optional[Any]:
         best = None
@@ -269,10 +286,10 @@ class GapClassifier:
             g.evidence["q3"] = None
             return g
 
-        pen = self._pen_at(bar, as_of)
+        pen = self._pen_before_gap(bar, as_of)
         if pen is None:
             g.events.append("gap.unresolved")
-            g.evidence["reason"] = "所属笔不可判（缺口位于笔序列覆盖之外）"
+            g.evidence["reason"] = "所属笔（缺口前一整笔）不可判"
             return g
         pen_dir = self._get(pen, "direction")
         g.belongs_pen = f"B-{self._get(pen, 'idx', -1) + 1:04d}"   # 1-based，与页面 #编号一致

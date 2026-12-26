@@ -182,6 +182,7 @@ class Bi:
     tentative: bool = True
     extended: bool = False           # 是否发生过同向顺延
     standardized: bool = False       # 是否发生过回溯标准化
+    is_gap_pen: bool = False         # R 类缺口笔（缺口本身成笔，豁免最小间隔）
     pending_chain: List[Dict[str, Any]] = field(default_factory=list)
     evidence: Dict[str, Any] = field(default_factory=dict)
 
@@ -211,6 +212,7 @@ class Bi:
             "tentative": self.tentative,
             "extended": self.extended,
             "standardized": self.standardized,
+            "is_gap_pen": self.is_gap_pen,
             "pending_chain": self.pending_chain,
             "evidence": self.evidence,
         }

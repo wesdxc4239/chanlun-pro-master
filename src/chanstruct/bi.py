@@ -52,7 +52,11 @@ def _price_ok(a: Fractal, b: Fractal) -> bool:
     return b.price > a.price
 
 
-def _span_ok(a: Fractal, b: Fractal, cfg: ChanConfig, bonus: int = 0) -> bool:
+def _span_ok(a: Fractal, b: Fractal, cfg: ChanConfig, bonus: int = 0,
+             gap_pen: bool = False) -> bool:
+    if gap_pen:
+        # R 类缺口笔：缺口两端相邻，缺口本身即一笔，不受 5 根K线/最小间隔限制。
+        return True
     if cfg.bi_mode == "old":
         # 老笔：端点之间必须是独立的缠论K线（合并后的K线）
         return (b.m_idx - a.m_idx + 1) >= 5
@@ -62,18 +66,23 @@ def _span_ok(a: Fractal, b: Fractal, cfg: ChanConfig, bonus: int = 0) -> bool:
     return (b.extreme_src - a.extreme_src + 1) >= 5
 
 
-def can_form(a: Fractal, b: Fractal, cfg: ChanConfig, bonus: int = 0) -> bool:
-    """a、b 能否构成一笔（方向由 a.kind 决定）。bonus = 同向缺口（K 类）折算的K线根数。"""
+def can_form(a: Fractal, b: Fractal, cfg: ChanConfig, bonus: int = 0,
+             gap_pen: bool = False) -> bool:
+    """a、b 能否构成一笔（方向由 a.kind 决定）。bonus = 同向缺口（K 类）折算的K线根数。
+
+    gap_pen=True 表示 R 类缺口笔：缺口本身即一笔，豁免「相邻分型不共用K」与最小K线数，
+    但方向/价格条件仍须成立。
+    """
     if a.kind == b.kind:
         return False
     if a.m_idx >= b.m_idx:
         return False
     # 两端分型不能共用K线：中心间隔 1 时顶的右臂就是底的左臂，同一转折的两支不构成一笔。
-    if (b.m_idx - a.m_idx) < cfg.bi_min_fx_gap:
+    if (b.m_idx - a.m_idx) < cfg.bi_min_fx_gap and not gap_pen:
         return False
     if cfg.bi_price_strict and not _price_ok(a, b):
         return False
-    return _span_ok(a, b, cfg, bonus)
+    return _span_ok(a, b, cfg, bonus, gap_pen)
 
 
 def _more_extreme(new: Fractal, old: Fractal) -> bool:
@@ -128,7 +137,59 @@ class BiBuilder:
         return sum(1 for (i, d) in self._gaps() if d == want and lo < i <= hi)
 
     def _can(self, a: Fractal, b: Fractal) -> bool:
-        return can_form(a, b, self.cfg, self._bonus(a, b))
+        return can_form(a, b, self.cfg, self._bonus(a, b), self._gap_pen(a, b))
+
+    def _strict_gap_at(self, i: int) -> Optional[str]:
+        """第 i 根与第 i-1 根原始K严格无重叠时的缺口方向，否则 None。不看幅度。"""
+        if self.bars is None or i <= 0 or i >= len(self.bars):
+            return None
+        p, c = self.bars[i - 1], self.bars[i]
+        if c.low > p.high:
+            return "up"
+        if c.high < p.low:
+            return "down"
+        return None
+
+    def _prev_bi_dir_at(self, fx: Fractal) -> Optional[str]:
+        """以 fx 为终点的那一笔的方向（缺口前的一整笔）。"""
+        if (self.end_fx is not None and self.start_fx is not None
+                and self.end_fx.m_idx == fx.m_idx):
+            return "down" if self.start_fx.kind == "top" else "up"
+        for bi in reversed(self.bis):
+            if bi.end.m_idx == fx.m_idx:
+                return bi.direction
+            if bi.end.m_idx < fx.m_idx:
+                break
+        return None
+
+    def _gap_pen(self, a: Fractal, b: Fractal) -> bool:
+        """R 类缺口笔（2026-12-27 裁定，解决 C-02）。
+
+        1) 缺口 = a 的极值 K 与下一根原始K严格无重叠（不看幅度）；
+        2) 缺口方向 = 本笔方向；且与缺口前一整笔方向相反（否则是 K/S，不成缺口笔）；
+        3) 终点 b 是缺口之后、反向笔成立之前的同向极值（向下取最低 low / 向上取最高 high）。
+        """
+        if self.bars is None or a.kind == b.kind:
+            return False
+        i = a.extreme_src + 1
+        gap_dir = self._strict_gap_at(i)
+        if gap_dir is None:
+            return False
+        bi_dir = "down" if a.kind == "top" else "up"
+        if bi_dir != gap_dir:
+            return False
+        prev_dir = self._prev_bi_dir_at(a)
+        if prev_dir is None or prev_dir == gap_dir:
+            return False
+        if gap_dir == "down":
+            if b.kind != "bottom":
+                return False
+            lo = min(self.bars[k].low for k in range(i, b.extreme_src + 1))
+            return round(b.price, 4) <= round(lo, 4)
+        if b.kind != "top":
+            return False
+        hi = max(self.bars[k].high for k in range(i, b.extreme_src + 1))
+        return round(b.price, 4) >= round(hi, 4)
 
     # ---------------- 状态机 ----------------
     def _enter(self, direction: str, phase: str, reason: str, dt: str) -> None:
@@ -276,6 +337,7 @@ class BiBuilder:
             tentative=False,
             extended=len(self.end_pool) > 1,
             standardized=False,
+            is_gap_pen=self._gap_pen(start, end),
             pending_chain=[
                 {"m_idx": f.m_idx, "dt": f.dt.date().isoformat(), "price": f.price, "kind": f.kind}
                 for f in self.end_pool
