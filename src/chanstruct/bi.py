@@ -187,6 +187,31 @@ class BiBuilder:
                 self._checking_gap = False
         return bool(self.bis and self.bis[-1].is_gap_pen)
 
+    def _pen_before_prev(self, end_fx: Fractal):
+        """「前一笔」再往前的那一笔（其终点即缺口前的同向极值参照）。"""
+        prev_start = None
+        if (self.end_fx is not None and self.start_fx is not None
+                and self.end_fx.m_idx == end_fx.m_idx):
+            prev_start = self.start_fx
+        else:
+            for bi in reversed(self.bis):
+                if bi.end.m_idx == end_fx.m_idx:
+                    prev_start = bi.start
+                    break
+                if bi.end.m_idx < end_fx.m_idx:
+                    break
+        if prev_start is None:
+            return None
+        if (self.end_fx is not None and self.start_fx is not None
+                and self.end_fx.m_idx == prev_start.m_idx):
+            return None
+        for bi in reversed(self.bis):
+            if bi.end.m_idx == prev_start.m_idx:
+                return bi
+            if bi.end.m_idx < prev_start.m_idx:
+                break
+        return None
+
     def _gap_pen(self, a: Fractal, b: Fractal) -> bool:
         """R 类缺口笔（2026-12-27 裁定，解决 C-02）。
 
@@ -214,6 +239,18 @@ class BiBuilder:
             return False
         if self._prev_pen_is_gap():
             return False
+        # 2026-12-27 裁定 R8：缺口后同向极值必须突破「前一笔之前的同向极值」
+        # （向上缺口要新高、向下缺口要新低），否则不成笔，只记 kind=R。
+        # 依据发起人「不是所有 K 线缺口都能成笔」。
+        prior = self._pen_before_prev(a)
+        if prior is None:
+            return False
+        if gap_dir == "down":
+            if round(b.price, 4) >= round(prior.end.price, 4):
+                return False
+        else:
+            if round(b.price, 4) <= round(prior.end.price, 4):
+                return False
         if gap_dir == "down":
             if b.kind != "bottom":
                 return False

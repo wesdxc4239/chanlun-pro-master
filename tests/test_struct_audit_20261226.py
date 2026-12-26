@@ -190,9 +190,8 @@ def test_no_segment_breaks_its_start(built):
         else:
             cut_bad.append(row + (cut,))
     assert cut_bad == []
-    # R 类缺口笔（2026-12-27）改变线段链后，无切点的伪段变为这两处（均已上报，未强切）。
-    assert [(x[1], x[3]) for x in no_cut] == [
-        ("up", "2025-11-19 14:57"), ("up", "2025-11-24 11:22")]
+    # R7/R8 收窄缺口笔后，无切点的伪段回到这一处（已上报，未强切）。
+    assert [(x[1], x[3]) for x in no_cut] == [("down", "2025-10-24 09:40")]
 
 
 def test_seg103_terminates_before_start_break(built):
