@@ -39,8 +39,17 @@ def _k3_for_bi(merged: Sequence[Any], bi: Any):
     hi = bi.end.extreme_src
     # 端点可能落在合并 K 线内部：取与笔区间相交的合并 K 线，窗口允许覆盖端点。
     idx = [j for j, m in enumerate(merged) if not (m.src_end < lo or m.src_start > hi)]
-    if len(idx) < 3:
+    if not idx:
         return None
+    if len(idx) < 3:
+        # 2026-12-26 裁定 R3：显著跳空成笔只有两根K线（15:00 → 次日 09:31），
+        # 物理上不可能有 3K 窗口。此处保留为 gap 节点，不再让级别链直接失败。
+        m0, m2 = idx[0], idx[-1]
+        return {"m0": m0, "m2": m2,
+                "src": [merged[m0].src_start, merged[m2].src_end],
+                "zg": min(merged[j].high for j in range(m0, m2 + 1)),
+                "zd": max(merged[j].low for j in range(m0, m2 + 1)),
+                "gap": True}
     first = None
     for k in range(len(idx) - 2):
         m0, m2 = idx[k], idx[k + 2]

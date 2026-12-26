@@ -106,12 +106,29 @@ class ChanEngine:
             self.update(bar)
         return self.snapshot()
 
+    def _finalize_structure(self) -> None:
+        """全量复放结束后，用完整笔序列重算线段链并重建线段中枢。
+
+        流式 feed 会在“下一段尚未成立”时提前锁定端点；批量重算把 `_next_ok` 放到
+        完整笔序列上评估，消除“一段内含多段”的流式残留（本样本 193→175 段，
+        段内合法切点从 1 降到 0）。端点仍只落在历史 bar 上，position 不回退。
+        """
+        if not self.segments.bis:
+            return
+        self.segments.recompute()
+        pb = PivotBuilder(self.cfg, self.cfg.level, self.bars)
+        for seg in self.segments.segments:
+            pb.feed(seg)
+        self.pivots = pb
+
     def run(self, bars: Iterable[Bar]) -> StructureSnapshot:
         return self.rebuild(list(bars))
 
     # ---- 快照 ----
     def snapshot(self, include_tentative: Optional[bool] = None) -> StructureSnapshot:
         include_tentative = self.cfg.emit_tentative_structures if include_tentative is None else include_tentative
+        # 快照前用完整笔序列重算线段链（幂等）：消除流式提前锁定造成的“一段内含多段”。
+        self._finalize_structure()
         segs = list(self.segments.segments)
         cur_seg = self.segments.current()
         bis = list(self.bi.bis)

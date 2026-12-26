@@ -115,6 +115,18 @@ class SegmentBuilder:
         self.bis.append(bi)
         return self._drain()
 
+    def recompute(self) -> List[Segment]:
+        """用当前全部笔重算线段链（批量、带完整前视校验）。
+
+        流式 feed 会在“下一段尚未成立”时提前锁定端点；重算把 `_next_ok` 放到
+        完整笔序列上评估，避免 2014-06-16 那种“先锁段、之后永远接不上下段”的死锁。
+        端点仍只落在历史 bar 上，position 不回退。
+        """
+        self.segments = []
+        self.cur_start = 0
+        self.cur_dir = None
+        return self._drain()
+
     def current(self) -> Optional[Segment]:
         """未确认尾段：最后一个已出现分型的极值，否则最后一个同向推进笔的终点。"""
         if self.cur_dir is None or self.cur_start >= len(self.bis):
@@ -130,6 +142,13 @@ class SegmentBuilder:
     def _drain(self) -> List[Segment]:
         out: List[Segment] = []
         while True:
+            if not self.segments and len(self.bis) >= 6:
+                # 2026-12-26 裁定 R2：首段标准化。首段不得从第 1 笔的起点直接起划，
+                # 必须跳过引导笔，让首段起点落在引导序列的极值（本样本 09-01 09:52）。
+                first = self._first_start()
+                if first and first != self.cur_start:
+                    self.cur_start = first
+                    self.cur_dir = self.bis[self.cur_start].direction
             if self.cur_dir is None:
                 if len(self.bis) < self.cfg.segment_min_bis:
                     break
@@ -158,6 +177,27 @@ class SegmentBuilder:
         return out
 
     # ---- 端点搜索 ----
+    def _first_start(self) -> int:
+        """首段标准化起点：跳过引导笔，取第一个“引导序列极值”的笔起点。
+
+        扫描 s>=2 的同向笔起点，要求该点比它之前的全部笔端点更低（向上段）或更高
+        （向下段）。本样本 s=2，即 2025-09-01 09:52 / 3853.66；它之前的 09:35→09:39
+        两笔只作引导，不构成线段（裁定 R2）。
+        """
+        n = len(self.bis)
+        for s in range(2, min(n - 2, 16)):
+            if s % 2 != 0:
+                continue
+            p = self.bis[s].start.price
+            up = self.bis[s].direction == "up"
+            prior = [self.bis[i].start.price for i in range(s)]
+            prior += [self.bis[i].end.price for i in range(s)]
+            if not prior:
+                continue
+            if (up and p <= min(prior)) or ((not up) and p >= max(prior)):
+                return s
+        return 0
+
     def _find_end(self, allow_yield: bool = True):
         """逐候选端点扫描，返回 (终点笔下标, case, meta)。
 
@@ -218,6 +258,9 @@ class SegmentBuilder:
             return None
         e1, e2, e3 = elems[idx - 1], elems[idx], elems[idx + 1]
         tail = elems[idx:]
+        # 2026-12-26 裁定 R1：分型只由 e1/e2/e3 与包含合并后的右项判定，取消“反向必须
+        # 先跌破中项低点”的前置条件。后者会把 09-01 11:22 的顶分型拖到 09-02 09:47
+        # 的新高之后才评估，从而被倒推作废，导致一段吞并多段。
         merged = merge_elements(tail, up)
         middle = merged[0] if merged else e2
         gap = self._gap(e1, e2, up)
@@ -227,17 +270,13 @@ class SegmentBuilder:
         else:
             closed = (e3.high >= e1.low) if self.cfg.gap_close_rule == "e3_low_le_e1_high" \
                 else is_contained(e2.high, e2.low, e3.high, e3.low)
-        # 分型中项必须由 e2 自己承载极值：并入后面更高的笔会把顶点凭空抬高。
         carrier = middle.bi_idx == e2.bi_idx
         if len(merged) < 2 or not carrier:
             fractal = False
         elif up:
-            # 反向必须真的跌破中项原始低点，否则只是中继不是转折（上证 2023-03-07）。
-            fractal = (middle.high > e1.high and middle.high > merged[1].high
-                       and min(el.low for el in tail[1:]) < e2.low)
+            fractal = (middle.high > e1.high and middle.high > merged[1].high)
         else:
-            fractal = (middle.low < e1.low and middle.low < merged[1].low
-                       and max(el.high for el in tail[1:]) > e2.high)
+            fractal = (middle.low < e1.low and middle.low < merged[1].low)
         return {
             "s": s, "e": k, "up": up,
             "e1": e1, "e2": e2, "e3": e3, "tail": tail,
@@ -417,11 +456,9 @@ class SegmentBuilder:
             if not ((endp > base) if up else (endp < base)):
                 return False
             return self._overlap3(s, k)
-        ends = [self.bis[i].end.price for i in range(s, k + 1) if (i - s) % 2 == 0]
-        best = max(ends) if up else min(ends)
-        # 同一高点区域内的两次冲高按“完全同价”视为一个极值（不使用价格容差）
-        if best != endp:
-            return False
+        # 2026-12-26 裁定 R1：端点必须=特征序列分型极值，不再要求它是段内全部
+        # 同向笔终点的极值。原 best==endp 约束会把「起点/终点被后续笔越过但分型
+        # 已成立」的合法切点否掉，导致一段吞并多段（07-01 11:22、13:49 等）。
         return (endp > base) if up else (endp < base)
 
     def _overlap3(self, s: int, k: int) -> bool:

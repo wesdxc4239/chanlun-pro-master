@@ -49,7 +49,8 @@ class RungBuilder:
         if n < 3:
             return self.rungs
 
-        # 口径 0：走势段首段起点 = 第一个线段特征序列分型的极值点
+        # 口径 0（2026-12-26 裁定 R2）：首段走势段从首个可成立走势极值之前的反向极值起算，
+        # 不能再把 09-01 09:52→09-02 09:47 的上涨走势整段当作引导丢掉。
         start0 = self._first_fractal_start(n)
         if start0 is None or n - start0 < 3:
             return self.rungs
@@ -121,17 +122,24 @@ class RungBuilder:
                 continue
             mid = x2.bi_idx
             seg = self.segments[mid]
-            price = x2.high if top else x2.low
-            # 顶分型极值若落在该段起点，则下一段起点即为该极值；否则落在段终点，取下一段。
-            idx = mid if seg.start.price == price else mid + 1
+            # 2026-12-26 裁定 R2：首段走势段从“首个可成立走势极值”之前的反向极值起算。
+            # 顶分型：极值在下跌段起点（即上涨段终点），首段应从它之前的最低点起算；
+            # 底分型：极值就是上涨段起点。原实现取 mid+1，把 09-01 09:52→09-02 09:47
+            # 整段上涨走势丢掉，首段变成 09-02 之后。
+            if top:
+                prior = [self.segments[k].start.price for k in range(mid)]
+                if not prior:
+                    continue
+                low = min(prior)
+                idx = next(k for k in range(mid) if self.segments[k].start.price == low)
+            else:
+                idx = mid
             if idx >= n:
                 continue
             p = self.segments[idx].start.price
-            # 极值点之前的线段（不含承载该极值的那一段本身）里不得有更高/更低价格。
             prior = self.segments[:mid]
-            prior_hi = max(max(s.start.price, s.end.price) for s in prior)
             prior_lo = min(min(s.start.price, s.end.price) for s in prior)
-            if (top and p < prior_hi) or (bot and p > prior_lo):
+            if bot and p > prior_lo:
                 continue
             return idx
         return None
@@ -183,6 +191,12 @@ class RungBuilder:
 
     # ---------------- 中枢拆解 ----------------
     def _split_pivots(self, raw: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        # 2026-12-26 裁定 R4：走势段切点只取线段特征序列分型极值，不再做 9 段 3+3
+        # 机械分组，也不按中枢核心强拆。原 _split_pivots 的 3-3 分组会产生
+        # “3 段一段”的机械切点，且可能把中枢核心切成两半。
+        return raw
+
+    def _split_pivots_legacy(self, raw: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         big = [p for p in self.pivots
                if p.state != "extending" and self._closed_end(p) - p.seg_start + 1 >= 9]
         out: List[Dict[str, Any]] = []

@@ -32,6 +32,11 @@ from .types import Bi, Endpoint, Fractal
 PHASE_CONSTRUCT = "construct"
 PHASE_EXTEND = "extend"
 
+# 2026-12-26 裁定 R3：显著跳空成笔的最小相对幅度（缺口高度 / 前一根低点或高点）。
+# 本样本 16319 处相邻K线里，>=0.5% 的缺口仅 4 处（10-13 / 11-05 / 11-21 / 10-14），
+# 10-13 的 1.96% 是唯一 >1% 的隔周末缺口。
+GAP_BI_MIN_RATIO = 0.005
+
 _ALLOWED: Dict[Tuple[str, str], Tuple[Tuple[str, str], ...]] = {
     ("up", PHASE_CONSTRUCT): (("up", PHASE_EXTEND), ("down", PHASE_EXTEND)),
     ("up", PHASE_EXTEND): (("up", PHASE_CONSTRUCT),),
@@ -47,26 +52,35 @@ def _price_ok(a: Fractal, b: Fractal) -> bool:
     return b.price > a.price
 
 
-def _span_ok(a: Fractal, b: Fractal, cfg: ChanConfig, bonus: int = 0) -> bool:
+def _span_ok(a: Fractal, b: Fractal, cfg: ChanConfig, bonus: int = 0,
+             gap_bi: bool = False) -> bool:
+    if gap_bi:
+        # 2026-12-26 裁定 R3：显著跳空成笔。缺口两端不满足 5 根K线/相邻分型间隔，
+        # 但缺口本身构成一笔（本样本 2025-10-10 15:00 → 2025-10-13 09:31）。
+        return True
     if cfg.bi_mode == "old":
         # 老笔：端点之间必须是独立的缠论K线（合并后的K线）
         return (b.m_idx - a.m_idx + 1) >= 5
-    # 新笔：被吸收进顶/底合并K线的原始K线也计入（按分型中心那根合并K线的首尾计）
-    return (b.src_idx - a.src_idx + 1) + bonus >= 5
+    # 新笔：顶分型最高K与底分型最低K之间（不含端点）至少 3 根原始K线。
+    # 原实现用合并K线的封存位置 src_idx 计算，会放过 3K 成笔（09-02 11:04→11:06
+    # 极值仅隔 2 根K，却因合并K覆盖更宽而通过）。按裁定 R3' 改为按极值原始K计。
+    return (b.extreme_src - a.extreme_src + 1) >= 5
 
 
-def can_form(a: Fractal, b: Fractal, cfg: ChanConfig, bonus: int = 0) -> bool:
+def can_form(a: Fractal, b: Fractal, cfg: ChanConfig, bonus: int = 0,
+             gap_bi: bool = False) -> bool:
     """a、b 能否构成一笔（方向由 a.kind 决定）。bonus = 显著同向缺口折算的K线根数。"""
     if a.kind == b.kind:
         return False
     if a.m_idx >= b.m_idx:
         return False
-    # 两端分型不能共用K线：中心间隔 1 时顶的右臂就是底的左臂，同一转折的两支不构成一笔
-    if (b.m_idx - a.m_idx) < cfg.bi_min_fx_gap:
+    # 两端分型不能共用K线：中心间隔 1 时顶的右臂就是底的左臂，同一转折的两支不构成一笔。
+    # 显著跳空成笔不受该条限制（缺口两端必然相邻）。
+    if (b.m_idx - a.m_idx) < cfg.bi_min_fx_gap and not gap_bi:
         return False
     if cfg.bi_price_strict and not _price_ok(a, b):
         return False
-    return _span_ok(a, b, cfg, bonus)
+    return _span_ok(a, b, cfg, bonus, gap_bi)
 
 
 def _more_extreme(new: Fractal, old: Fractal) -> bool:
@@ -121,7 +135,35 @@ class BiBuilder:
         return sum(1 for (i, d) in self._gaps() if d == want and lo < i <= hi)
 
     def _can(self, a: Fractal, b: Fractal) -> bool:
-        return can_form(a, b, self.cfg, self._bonus(a, b))
+        return can_form(a, b, self.cfg, self._bonus(a, b), self._gap_bi(a, b))
+
+    def _gap_bi(self, a: Fractal, b: Fractal) -> bool:
+        """显著跳空是否构成一笔（裁定 R3）。
+
+        条件：a、b 反向；两者之间有相邻两根K线严格无重叠，幅度 >= GAP_BI_MIN_RATIO；
+        且本笔起点/终点把缺口整段包住。只有满足这些条件才豁免 5 根K线与相邻分型间隔。
+        """
+        if self.bars is None or a.kind == b.kind:
+            return False
+        down = a.kind == "top"
+        lo, hi = sorted((a.extreme_src, b.extreme_src))
+        for i in range(max(1, lo + 1), min(len(self.bars), hi + 1)):
+            p, c = self.bars[i - 1], self.bars[i]
+            if down:
+                if not (c.high < p.low and p.low > 0):
+                    continue
+                if (p.low - c.high) / p.low < GAP_BI_MIN_RATIO:
+                    continue
+                if a.price >= p.high and b.price <= c.low:
+                    return True
+            else:
+                if not (c.low > p.high and p.high > 0):
+                    continue
+                if (c.low - p.high) / p.high < GAP_BI_MIN_RATIO:
+                    continue
+                if a.price <= p.low and b.price >= c.high:
+                    return True
+        return False
 
     # ---------------- 状态机 ----------------
     def _enter(self, direction: str, phase: str, reason: str, dt: str) -> None:

@@ -181,7 +181,12 @@ def test_merge_direction_follows_segment_direction():
 
 
 def test_builder_keeps_fractal_middle_element_raw():
-    """分型中项必须保持原始区间：并入后面更高的笔会把顶点凭空抬高（上证 2023-03-07）。"""
+    """分型中项必须保持原始区间：并入后面更高的笔会把顶点凭空抬高（上证 2023-03-07）。
+
+    2026-12-26 裁定 R1 追加：分型只由 e1/e2/e3 三元素判定，不再要求“反向先跌破中项
+    低点”。本 fixture 的反向最低 106.5 高于中项低点 106，按新口径顶分型成立；
+    同时 e2 仍是原始区间 112~106，没有被后续元素抬高。
+    """
     # e2 = bi3 区间 112~106；若把它与 bi5（110~108，被包含）合并，顶点会被抬到 112 以外
     bis = zigzag([100, 108, 104, 112, 106, 110, 108, 107.5, 106.5])
     builder, _ = run(bis)
@@ -189,5 +194,8 @@ def test_builder_keeps_fractal_middle_element_raw():
     up_ctx = builder._build_ctx(0, 2, True)
     assert (up_ctx["tail"][0].high, up_ctx["tail"][0].low) == pytest.approx((112, 106))
     assert (up_ctx["e1"].high, up_ctx["e1"].low) == pytest.approx((108, 104))
-    # 分型成立还要求反向这一段真的跌破中项低点：反向最深只到 106.5，高于 106，不构成顶分型
-    assert up_ctx["fractal"] is False
+    assert up_ctx["fractal"] is True
+    # 反例：中项 109 低于右项 110，三元素顶分型不成立
+    bad = zigzag([100, 108, 104, 109, 106, 110, 108, 107.5, 106.5])
+    bad_ctx = run(bad)[0]._build_ctx(0, 2, True)
+    assert bad_ctx["fractal"] is False

@@ -66,8 +66,10 @@ def chain_problems(segs: Sequence[Segment], bis: Sequence[Bi]) -> List[str]:
     problems: List[str] = []
     if not segs:
         return problems
-    if segs[0].bi_start != 0:
-        problems.append(f"seg[0].bi_start={segs[0].bi_start} != 0（首段未从第一笔起算）")
+    # 2026-12-26 裁定 R2：首段标准化允许跳过引导笔（跳过量必须是偶数）。
+    # 除该情形外，首段仍必须从引导序列极值起算，不得从反向笔中间起算。
+    if segs[0].bi_start % 2 != 0:
+        problems.append(f"seg[0].bi_start={segs[0].bi_start} 不是偶数（未对齐引导笔）")
     for seg in segs:
         if seg.bi_count < 3:
             problems.append(f"seg{seg.idx} bi_count={seg.bi_count} < 3")
