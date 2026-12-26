@@ -1,0 +1,403 @@
+# -*- coding: utf-8 -*-
+"""系统层审核断言：对 chanstruct 代码库 + sh000001_1m.csv 复算，核对 demo 派生链。
+
+运行： python tools/system_audit.py [--repo REPO] [--source DEMO_JSON] [--out OUT_TXT]
+输出： PASS/FAIL 列表 + 汇总；同时写 OUT（默认 docs/audit/chanops_20261226/system_audit_baseline.txt）
+每条 FAIL 都对应修复方案里的一个 ID（CHK-xxx）。
+
+入仓说明：断言体与 docs/audit/chanops_20261226/01_方案与审核/system_audit.py 一致，
+仅把原脚本的相对定位（BASE/repo/chanstruct-main、BASE/source/demo_data.json）改为命令行路径参数。
+"""
+from __future__ import annotations
+
+import argparse
+import collections
+import io
+import json
+import re
+import sys
+import time
+from pathlib import Path
+
+_DEFAULT_REPO = Path(__file__).resolve().parent.parent
+_ap = argparse.ArgumentParser(description="chanstruct 系统层审核断言（45 项 CHK）")
+_ap.add_argument("--repo", default=str(_DEFAULT_REPO), help="仓库根（默认：本脚本上一级目录）")
+_ap.add_argument("--source", default=None,
+                 help="被审 demo_data.json（默认：<repo>/docs/audit/chanops_20261226/data/demo_data.json）")
+_ap.add_argument("--out", default=None,
+                 help="输出 txt（默认：<repo>/docs/audit/chanops_20261226/system_audit_baseline.txt）")
+_args = _ap.parse_args()
+
+REPO = Path(_args.repo).resolve()
+DEMO = Path(_args.source).resolve() if _args.source else (
+    REPO / "docs" / "audit" / "chanops_20261226" / "data" / "demo_data.json")
+OUT = Path(_args.out).resolve() if _args.out else (
+    REPO / "docs" / "audit" / "chanops_20261226" / "system_audit_baseline.txt")
+sys.path.insert(0, str(REPO / "src"))
+
+from chanstruct.config import ChanConfig  # noqa: E402
+from chanstruct.engine import ChanEngine  # noqa: E402
+from chanstruct.feed import CsvBarFeed  # noqa: E402
+from chanstruct.level_chain import build_level_chain  # noqa: E402
+from chanstruct.segment import SegmentBuilder  # noqa: E402
+from chanstruct import divergence_v9 as v9  # noqa: E402
+from chanstruct.types import Pivot  # noqa: E402
+from dataclasses import fields as dc_fields  # noqa: E402
+
+demo = json.load(open(DEMO, encoding="utf-8"))
+bars = list(CsvBarFeed(str(REPO / "_work" / "sh000001_1m.csv")))
+cfg = ChanConfig()
+eng = ChanEngine(cfg, symbol="sh000001")
+snap = eng.rebuild(bars)
+segs = eng.segments.segments            # confirmed
+cur_seg = eng.segments.current()
+all_segs = segs + ([cur_seg] if cur_seg else [])
+rungs = eng.rungs.rungs
+pivs = eng.pivots.pivots
+bis = eng.bi.bis
+DP = demo["panels"][2]["pivots"]
+DDIV = demo["divergences"]
+DTP = demo["third_points"]
+
+checks = []
+
+
+def check(code, ok, expected, actual, detail=""):
+    checks.append((code, bool(ok), expected, actual, detail))
+
+
+def find_block(src, name):
+    """返回 name 函数/类的源码块（按缩进截取），用于静态检查。"""
+    m = re.search(r"^(class |def )" + re.escape(name) + r"\b", src, re.M)
+    if not m:
+        return ""
+    start = m.start()
+    lines = src[start:].splitlines()
+    base = len(lines[0]) - len(lines[0].lstrip())
+    out = [lines[0]]
+    for ln in lines[1:]:
+        if ln.strip() and (len(ln) - len(ln.lstrip())) <= base and not ln.lstrip().startswith(("#", '"""', "'''")):
+            break
+        out.append(ln)
+    return "\n".join(out)
+
+
+# ============================================================ A. 来源与一致性
+check("CHK-001", snap.config_hash == demo["meta"]["config_hash"],
+      "引擎 config_hash == demo.meta.config_hash", f"{snap.config_hash} vs {demo['meta']['config_hash']}",
+      "同一 ChanConfig 默认值；config_hash 未带口径版本号")
+check("CHK-002",
+      len(snap.bis) == 1466 and len(all_segs) == 155 and len(pivs) == 26 and len(rungs) == 17,
+      "bis=1466 segs=155 pivots=26 rungs=17",
+      f"bis={len(snap.bis)} segs={len(all_segs)} pivots={len(pivs)} rungs={len(rungs)}")
+ok_piv = len(DP) == len(pivs) and all(
+    abs(DP[i]["zg"] - pivs[i].zg) < 0.011 and abs(DP[i]["zd"] - pivs[i].zd) < 0.011
+    and abs(DP[i]["gg"] - pivs[i].gg) < 0.011 and abs(DP[i]["dd"] - pivs[i].dd) < 0.011
+    and DP[i]["dir"] == pivs[i].direction
+    for i in range(len(pivs)))
+check("CHK-003", ok_piv, "demo 26 个中枢与 PivotBuilder 一致（值四舍五入到 0.01）", f"{sum(1 for i in range(min(len(DP),len(pivs))) if abs(DP[i]['zg']-pivs[i].zg)<0.011 and abs(DP[i]['zd']-pivs[i].zd)<0.011 and abs(DP[i]['gg']-pivs[i].gg)<0.011 and abs(DP[i]['dd']-pivs[i].dd)<0.011)}/{len(pivs)}",
+      "demo 的 pivots 就是 PivotBuilder 产物（不是 v9 build_centers）")
+# TP equality
+ok_tp = len(DTP) == 25
+piv_tp = {p.idx: p.evidence["third_point"] for p in pivs if p.evidence.get("third_point")}
+ok_tp = ok_tp and len(piv_tp) == 25 and all(
+    abs(DTP[i]["price"] - piv_tp[i]["price"]) < 1e-6 and DTP[i]["src1"] == piv_tp[i]["src"]
+    for i in range(25))
+check("CHK-004", ok_tp, "demo 25 个三类点 == PivotBuilder third_point（价/src）", f"piv_tp={len(piv_tp)} demo_tp={len(DTP)}",
+      "三类点来自 PivotBuilder._on_close")
+# v9 replay on PivotBuilder centers
+parts = v9.parts_from_segments(all_segs, bars)
+cs = [v9.CenterV9(idx=p.idx, level="SL2", level_num=2, part_level_num=1, part_kind=v9.SEG,
+                  direction=p.direction, seg_start=p.seg_start, seg_end=p.seg_end,
+                  start_bar=all_segs[p.seg_start].start.extreme_src,
+                  end_bar=all_segs[p.seg_end].end.extreme_src,
+                  zg=p.zg, zd=p.zd, gg=p.gg, dd=p.dd, enter_seg=p.enter_seg,
+                  leave_seg=p.leave_seg, open_bar=None, close_bar=p.confirmed_at,
+                  state="离开") for p in pivs]
+rep = v9.detect_divergences(cs, [], parts, eng.macd)
+check("CHK-005", len(rep) == len(DDIV) == 5 and all(x.kind == "CONSOLIDATION" for x in rep),
+      "PivotBuilder 中枢 + v9.detect_divergences → 精确复现 demo 5 条",
+      f"replicated={len(rep)} kinds={collections.Counter(x.kind for x in rep)}")
+
+# v9 自建中枢 vs PivotBuilder
+v9_cs = v9.build_centers(parts)
+check("CHK-006", len(v9_cs) == len(pivs),
+      "v9.build_centers(线段) 与 PivotBuilder 中枢数一致",
+      f"v9.build_centers={len(v9_cs)} vs PivotBuilder={len(pivs)}",
+      "同一层两套中枢算法：v9 先判离开再判重叠（L500），PivotBuilder 先判重叠再封口；demo 用 PivotBuilder，v9 单测用 build_centers")
+
+# ============================================================ B. 线段层
+seg_breaks = [(a.idx, b.idx, a.end.extreme_src, b.start.extreme_src)
+              for a, b in zip(segs, segs[1:]) if a.end.extreme_src != b.start.extreme_src]
+check("CHK-010", not seg_breaks, "线段链断点=0", f"breaks={len(seg_breaks)} {seg_breaks[:3]}",
+      "segment._drain：_leading_spike 使 cur_start+=1，跳过连接笔，上一段终点与下一段起点之间留空")
+seg_same = [a.idx for a, b in zip(segs, segs[1:]) if a.direction == b.direction]
+check("CHK-011", not seg_same, "相邻线段同向=0", f"same={len(seg_same)} {seg_same[:6]}",
+      "同上：跳 1 笔后段方向奇偶翻转，和上一段同向")
+check("CHK-012", all(s.bi_count >= 3 for s in segs), "每段>=3笔", f"min={min(s.bi_count for s in segs)}")
+bad_biconf = [(b.idx, b.confirmed_at, b.end.extreme_src) for b in bis
+              if b.confirmed_at is not None and b.confirmed_at < b.end.extreme_src]
+check("CHK-013", not bad_biconf, "笔 confirmed_at >= end.extreme_src（确认时点不早于端点）",
+      f"violations={len(bad_biconf)} {bad_biconf[:3]}",
+      "BiBuilder._relink_prev_end 事后改上一笔 end 但不更新 confirmed_at（例：bi104 conf=1262, end.src=1264）")
+bad_segconf = [(s.idx, s.confirmed_at, s.end.extreme_src) for s in segs
+               if s.confirmed_at is not None and s.confirmed_at < s.end.extreme_src]
+check("CHK-014", not bad_segconf, "线段 confirmed_at >= end.extreme_src", f"violations={len(bad_segconf)}")
+
+# ============================================================ C. 走势段 / 高一级
+rung_chain_bad = [(a.idx, b.idx) for a, b in zip(rungs, rungs[1:]) if b.seg_start != a.seg_end + 1]
+rung_same = [a.idx for a, b in zip(rungs, rungs[1:]) if a.direction == b.direction]
+check("CHK-020", not rung_chain_bad and not rung_same and all(r.seg_count >= 3 for r in rungs),
+      "走势段首尾相接+方向交替+每段>=3线段", f"breaks={len(rung_chain_bad)} same={len(rung_same)}")
+check("CHK-021", all(r.confirmed_at is not None for r in rungs if not r.tentative),
+      "非 tent 走势段必须有 confirmed_at", f"missing={sum(1 for r in rungs if not r.tentative and r.confirmed_at is None)}/{sum(1 for r in rungs if not r.tentative)}",
+      "RungBuilder.rebuild 全部写 confirmed_at=None；confirmed 语义只落在 cut.status")
+bad_state = [r.idx for r in rungs if r.state == "未确认" and not r.tentative]
+check("CHK-022", not bad_state, "state=未确认 仅限 tentative 段",
+      f"未确认但 tentative=False: {len(bad_state)} {bad_state}",
+      "Rung.state 由 cut.status 决定、tentative 只看最后一段，两套确认语义混用")
+check("CHK-023", rungs[-1].seg_end < len(segs),
+      "rung 不应引用未确认线段", f"last rung seg_end={rungs[-1].seg_end} confirmed_segs={len(segs)}",
+      "Engine.snapshot 把 current() tent 段拼进 rung_segs 再 RungBuilder.rebuild，pivots 却只用 confirmed 段")
+
+# 高一级（无 snapshot 字段；两条路径结果不同）
+snap_has_upper = "upper" in snap.to_dict()
+check("CHK-024", snap_has_upper, "StructureSnapshot 含 upper（高一级走势段）", f"keys={list(snap.to_dict().keys())}",
+      "高一级走势段不在系统快照/引擎内，由 _work/make_struct_report.py 事后用 level_chain 拼装")
+lc = build_level_chain(eng.inclusion.merged, eng.bi.bis, segs, rungs)
+ub = []
+b2 = SegmentBuilder(ChanConfig(), "L2")
+for i, r in enumerate(rungs):
+    from chanstruct.types import Bi
+    ub.extend(b2.feed(Bi(idx=i, direction=r.direction, start=r.start, end=r.end,
+                         merged_span=max(1, r.seg_count), raw_span=max(1, r.seg_count),
+                         rule="level:走势段", born_at=r.born_at, confirmed_at=r.confirmed_at,
+                         tentative=r.tentative)))
+uc = b2.current()
+n_upper = len(ub) + (1 if uc is not None else 0)
+check("CHK-025", len(lc["upper"]) == n_upper == 2,
+      "day: level_chain.upper 与报告脚本 up_objs 数量一致=2",
+      f"level_chain.upper={len(lc['upper'])} report_path={n_upper}",
+      "build_level_chain 不回填 current()，同一模块同一次计算两条路径 1 vs 2")
+up_objs = ub + ([uc] if uc else [])
+cov_end = up_objs[-1].end.extreme_src if up_objs else None
+check("CHK-026", cov_end is not None and cov_end >= rungs[-1].end.extreme_src,
+      "高一级走势段覆盖到最后一个走势段终点",
+      f"upper_end={cov_end} last_rung_end={rungs[-1].end.extreme_src} uncovered_ratio={(rungs[-1].end.extreme_src - (cov_end or 0))/rungs[-1].end.extreme_src:.1%}",
+      "把走势段当笔喂 SegmentBuilder(L2)，后 1/3 无分型；且 L2 级别名与 SL3/L4 冲突")
+
+# ============================================================ D. 中枢与嵌套
+piv_not_in_rung = [p.idx for p in pivs if not any(r.seg_start <= p.seg_start and p.seg_end <= r.seg_end for r in rungs)]
+check("CHK-030", not piv_not_in_rung, "每个中枢完整落在一个走势段内（口径 §5.3 D1）",
+      f"pivots_not_in_any_rung={len(piv_not_in_rung)} {piv_not_in_rung}",
+      "pivot.py 文档明确写「一个线段中枢可以横跨多个第1级走势段」，与 v2.1 D1 相反；test_rungs 锁定跨段(P0 横跨)")
+cut_b = []
+for r in rungs[:-1]:
+    for p in pivs:
+        if p.seg_start <= r.seg_end < p.seg_end:
+            cut_b.append((r.idx, r.seg_end, p.idx))
+check("CHK-031", not cut_b, "走势段边界不切穿中枢",
+      f"cuts={len(cut_b)} centers={len({x[2] for x in cut_b})} {cut_b[:4]}",
+      "RungBuilder 按特征序列/3-3 切，PivotBuilder 全局滑窗找中枢，两者互不知情；无 center⊆rung 校验")
+piv_field_bad = []
+for p in pivs:
+    win = segs[p.seg_start:p.seg_start + 3]
+    zg2 = min(max(s.start.price, s.end.price) for s in win)
+    zd2 = max(min(s.start.price, s.end.price) for s in win)
+    if abs(zg2 - p.zg) > 1e-6 or abs(zd2 - p.zd) > 1e-6:
+        piv_field_bad.append((p.idx, round(p.zg, 2), round(zg2, 2)))
+check("CHK-032", not piv_field_bad, "Pivot.zg/zd == 由 evidence.g/d（线段端点价）复算",
+      f"mismatch={len(piv_field_bad)} {piv_field_bad}",
+      "zg/zd 用 _ext() 的原始K线区间极值，evidence.g/d 却写线段端点价：同一对象两种价源，C22 差 0.39")
+# leave_seg semantic
+leave_first = [p.idx for p in pivs if p.leave_seg is not None and p.evidence.get("third_point", {}).get("seg") != p.leave_seg]
+check("CHK-033", not leave_first, "每条封口中枢 leave_seg == third_point.seg",
+      f"violations={len(leave_first)}",
+      "事实如此（tests/test_pivot.py 锁定）；说明 leave_seg 的真实语义=三类点封口/回抽段")
+leave_bad = []
+for p in pivs:
+    if p.leave_seg is None:
+        continue
+    s = segs[p.leave_seg]
+    beyond = (s.end.price > p.zg) if s.direction == "up" else (s.end.price < p.zd)
+    if not beyond:
+        leave_bad.append(p.idx)
+check("CHK-034", not leave_bad, "leave_seg 沿自身方向越出中枢边界（可作离开段）",
+      f"not_departing={len(leave_bad)}/25 {leave_bad[:6]}",
+      "leave_seg 是封口/回抽段，24/25 的端点并不在自身方向越界；下游把它当离开段即系统性误判")
+# level vocabulary
+lv_names = {p.level for p in pivs} | {r.level for r in rungs} | {s.level for s in segs}
+check("CHK-035", lv_names == {"L2", "L3"} or lv_names == {"L1", "L2"},
+      "统一级别枚举（口径 §0.2：L1 笔/L2 线段/L3 走势段/L4 高一级）", f"engine level strings={sorted(lv_names)}",
+      "引擎里同时存在 '1m'（segment/pivot）与 '第1级'（rung）；v9 用 'SL2/SL3'；口径用 L1–L4")
+
+# ============================================================ E. 背驰 / 买卖点
+check("CHK-040", len(snap.divergences) == len(rep) == 5,
+      "系统内两套背驰引擎在同一数据上结果一致",
+      f"engine.divergence={len(snap.divergences)} (trend={sum(1 for d in snap.divergences if d['kind']=='trend')}) vs v9={len(rep)}",
+      "chanstruct/divergence.py+engine 与 divergence_v9.py 是两套独立实现；demo 用的是 引擎中枢+v9力度 的第三种拼装")
+v9_bad = []
+for d in DDIV:
+    c = pivs[d["center"] - 1]
+    b = d["back"]
+    beyond = (b["ep"] > c.zg) if d["dir"] == "up" else (b["ep"] < c.zd)
+    if not beyond:
+        v9_bad.append(d["i"])
+check("CHK-041", not v9_bad, "背驰离开段在其方向越过中枢边界（B1 结构门）",
+      f"violations={len(v9_bad)}/5 {v9_bad}",
+      "v9.detect_divergences 只看 force_ratio，不检查 leave 方向/位置；v9.build_centers 的 leave 判定与 Pivot.leave_seg 语义不同")
+gate_fail = [d["i"] for d in DDIV if (d["r_area"] is not None and d["r_area"] > 1.0) or (d["macd_half_ok"] is False)]
+check("CHK-042", not gate_fail and all(d["state"] == "CONFIRMED" for d in DDIV),
+      "CONFIRMED 必须通过 MACD 门（面积∧DIF∧DEA）",
+      f"CONFIRMED but gate fail={len(gate_fail)}/5 {gate_fail}",
+      "v9 state 只判 confirm_bar 是否存在；force_ratio 计算了 r_area 却只当辅助；DIF/DEA 完全未参与")
+# invalidation
+inv_bad = []
+for d in DDIV:
+    v = d["verdict1"]
+    if d["dir"] == "down":
+        hit = next((i for i in range(v, len(bars)) if bars[i].low < d["price"]), None)
+    else:
+        hit = next((i for i in range(v, len(bars)) if bars[i].high > d["price"]), None)
+    if hit is not None:
+        inv_bad.append((d["i"], hit, None if hit is None else hit - v))
+check("CHK-043", not inv_bad, "信号确认后跌破失效价应更新状态为 INVALIDATED",
+      f"invalidated_but_CONFIRMED={len(inv_bad)}/5 {inv_bad}",
+      "DivergenceV9 无状态机/无持久化；invalidation 只是字符串；demo 无 invalidated_at 字段")
+dup = []
+for d in DDIV:
+    b = d["back"]
+    same = [t for t in DTP if b["s1"] <= t["src1"] <= b["e1"]]
+    if same:
+        dup.append((d["i"], same[0]["i"], same[0]["src1"]))
+check("CHK-044", not dup, "背驰点与三类点不得锚定同一回抽段",
+      f"duplicated_with_third_point={len(dup)}/5 {dup}",
+      "两者读取同一个 Pivot.leave_seg，且无 type 互斥表")
+# engine's own signal layer
+sig_kinds = collections.Counter(s['kind'] for s in snap.signals)
+tp_n = len(piv_tp)
+check("CHK-045", sig_kinds.get("buy3", 0) + sig_kinds.get("sell3", 0) == tp_n,
+      "SignalBuilder 应输出 25 个三类点信号（buy3+sell3）",
+      f"buy3+sell3={sig_kinds.get('buy3',0)+sig_kinds.get('sell3',0)} of {tp_n} third points; signals={dict(sig_kinds)}",
+      "engine._on_segment 只在本次 changed 里找 state=='newborn'；延迟 _link_previous 把 prev 改 newborn 时 changed 只含新中枢，prev 永不发信号")
+engine_trend_div = [d for d in snap.divergences if d["kind"] == "trend"]
+leave_hit = 0
+for d in engine_trend_div:
+    lp = [p for p in pivs if p.seg_end < d["seg"]]
+    if lp and lp[-1].leave_seg == d["seg"]:
+        leave_hit += 1
+check("CHK-046", leave_hit == len(engine_trend_div),
+      "engine.divergence 每条 trend 背驰的 seg 必须是某中枢的离开段",
+      f"on_pivot_leave={leave_hit}/{len(engine_trend_div)}",
+      "DivergenceDetector._reference：prev_pivots[-1] 之后任意同向段 + p_prev2.seg_end+1 即判 trend，无 B0–B3 门")
+# trend relation
+rel_zd = collections.Counter()
+for a, b in zip(pivs, pivs[1:]):
+    rel_zd["up" if b.zd > a.zg else "down" if b.zg < a.zd else "overlap"] += 1
+rel_v9 = collections.Counter(v9.center_relation(a, b) for a, b in zip(cs, cs[1:]))
+trend_cnt = sum(1 for t in snap.trends if t["kind"] == "trend")
+check("CHK-047", trend_cnt > 0 or all(v == "overlap" for v in rel_zd.values()),
+      "按口径 D4（ZD/ZG 分离）至少形成 1 条多中枢趋势",
+      f"ZD/ZG sep={dict(rel_zd)} but trends: engine multi-center=0/total26, v9 relation={dict(rel_v9)}",
+      "engine trend._bands_overlap 与 v9 center_relation 都用 [DD,GG] 判分离；D4 要求 [ZD,ZG]；26 个中枢被压成 26 条单中枢盘整")
+
+# ============================================================ F. 状态 / 回放 / 接口
+sig_fields = set()
+if snap.signals:
+    sig_fields = set(snap.signals[0].keys())
+check("CHK-050", {"state", "invalidated_at"} <= sig_fields,
+      "信号对象含 state / invalidated_at / 失效价",
+      f"signal fields={sorted(sig_fields)}",
+      "Signal 只有 kind/price/bar/confidence/evidence；无状态机")
+check("CHK-051", "as_of" in snap.to_dict() or "cursor" in snap.to_dict(),
+      "系统快照/API 提供 as_of/cursor 时点快照",
+      f"snapshot keys={list(snap.to_dict().keys())}",
+      "Engine 只有 rebuild 全量快照；无 stateAt(cursor)；回放只能外包，demo 自写 conclusionAt 导致泄漏未来")
+
+# state_dict / load_state
+sd = eng.state_dict()
+js = json.dumps(sd)
+t0 = time.time()
+e2 = ChanEngine.load_state(sd)
+dt_load = time.time() - t0
+src_engine = (REPO / "src" / "chanstruct" / "engine.py").read_text(encoding="utf-8")
+blk = find_block(src_engine, "load_state")
+uses_snapshot = "state[\"snapshot\"]" in blk or "state['snapshot']" in blk
+check("CHK-052", uses_snapshot,
+      "load_state 使用 state['snapshot']（或增量事件）恢复，不重放全量 bars",
+      f"state={len(js)/1e6:.1f}MB bars={len(sd['bars'])} load={dt_load:.2f}s uses_state_snapshot={uses_snapshot}",
+      "state_dict 同时存 bars+snapshot；load_state 逐根 update 重放，snapshot 字段只序列化不被消费")
+
+# static gates & packaging
+src_dir = REPO / "src"
+call_sites = []
+for f in src_dir.rglob("*.py"):
+    txt = f.read_text(encoding="utf-8")
+    for m in re.finditer(r"assert_level_contract\s*\(", txt):
+        line = txt[:m.start()].count("\n") + 1
+        if not txt.splitlines()[line - 1].lstrip().startswith("def "):
+            call_sites.append(f"{f.name}:{line}")
+check("CHK-053", bool(call_sites), "生产链路调用 assert_level_contract（级别契约门）",
+      f"call_sites={call_sites}", "v9 级别断言只在 tests/test_divergence_v9.py 中调用，引擎/构建路径从不执行")
+lc_src = (src_dir / "chanstruct" / "level_chain.py").read_text(encoding="utf-8")
+hard_ok = lc_src.count('"ok": True')
+check("CHK-054", hard_ok == 0, "不变量结果必须由实算得出",
+      f"level_chain 硬编码 'ok': True 次数={hard_ok}",
+      "build_level_chain 返回的 invariants 全部写死 ok=True；校验失败的 raise 与返回值无关")
+demo_builder = list(REPO.rglob("build_demo.py"))
+check("CHK-055", bool(demo_builder), "仓库内含 demo 构建脚本（build_demo.py）",
+      f"found={[str(p.relative_to(REPO)) for p in demo_builder]}",
+      "zip 交付只有 html+json；demo 由外部未入库脚本生成，无法审计/复跑/回归")
+chanbei_imports = sum(1 for f in (src_dir / "chanbei").glob("*.py")
+                      if "chanstruct" in f.read_text(encoding="utf-8"))
+check("CHK-056", chanbei_imports > 0, "chanbei 复用 chanstruct 结构层（无重复结构实现）",
+      f"chanbei files importing chanstruct={chanbei_imports}",
+      "chanbei 自带 structure/monitor/points 全链，与 chanstruct 完全并行（README 明说相互独立）")
+cli_src = (src_dir / "chanstruct" / "cli.py").read_text(encoding="utf-8")
+check("CHK-057", ".html" in cli_src and "write_html" in cli_src,
+      "chanstruct run 支持 --out *.html（与 help 文案一致）",
+      "cmd_run 只做 json.dump，无 html 分支", "help 写「输出快照/HTML」，实际只写 JSON")
+cfg_fields = {f.name for f in dc_fields(ChanConfig)}
+check("CHK-058", any("version" in x or "spec" in x for x in cfg_fields),
+      "ChanConfig 带口径版本/schema 版本字段（防止口径漂移）",
+      f"fields_with_version={[x for x in cfg_fields if 'version' in x or 'spec' in x]}",
+      "config_hash 只哈希参数值；口径改版后旧 config 哈希不变，无法识别输出对应哪版口径")
+
+# ============================================================ G. 口径一致（静态）
+pivot_src = (src_dir / "chanstruct" / "pivot.py").read_text(encoding="utf-8")
+rungs_src = (src_dir / "chanstruct" / "rungs.py").read_text(encoding="utf-8")
+check("CHK-059", "3-3 分组" not in rungs_src and "end = j + 2" not in rungs_src,
+      "rungs.py 停用 3+3 机械插点（口径 v2.1 §4.4）",
+      f"3-3 present={'3-3 分组' in rungs_src}, block present={'end = j + 2' in rungs_src}",
+      "_split_pivots L211-217 仍按 3 段一组机械切分；口径已明确停用并以特征序列分型为唯一切点")
+check("CHK-060", "if zg > zd and" not in pivot_src,
+      "PivotBuilder 允许零宽中枢 zd<=zg（口径 §5.1）",
+      f"rejects_equal={'if zg > zd and' in pivot_src}",
+      "pivot.py L228 用 zg > zd 成立，ZD==ZG 会被跳过（一字板/连续跳空场景丢中枢）")
+check("CHK-061", "forced" in rungs_src or "audit_events" in rungs_src,
+      "rungs._normalize 的强制覆盖/同向合并写入 audit_events",
+      f"has_forced_flag={'forced' in rungs_src} has_audit_events={'audit_events' in rungs_src}",
+      "_normalize L318-321 直接改 start/i0/direction（按净价重算方向），静默覆盖特征序列结果，无事件可追溯")
+test_rungs = (REPO / "tests" / "test_rungs.py").read_text(encoding="utf-8")
+check("CHK-062", 'p0["seg_start"] < rs[0]["seg_end"] < p0["seg_end"]' not in test_rungs,
+      "回归基线不锁定「中枢横跨走势段」旧方言",
+      f"test_rungs locks cross-rung={'p0["seg_start"] < rs[0]["seg_end"] < p0["seg_end"]' in test_rungs}",
+      "tests/test_rungs.py L95-96 把跨段中枢写成断言；修 CHK-030 时该测试必然失败，需随口径重定基线")
+
+# ============================================================ 输出
+lines = []
+passed = failed = 0
+for code, ok, exp, act, detail in checks:
+    tag = "PASS" if ok else "FAIL"
+    if ok:
+        passed += 1
+    else:
+        failed += 1
+    lines.append(f"[{tag}] {code}  {exp} | {act}" + (f" | {detail}" if detail else ""))
+lines.append("")
+lines.append(f"SUMMARY: {len(checks)} checks, PASS {passed}, FAIL {failed}")
+lines.append("FAIL codes: " + " ".join(c for c, ok, *_ in checks if not ok))
+text = "\n".join(lines) + "\n"
+io.open(OUT, "w", encoding="utf-8", newline="\n").write(text)
+sys.stdout.reconfigure(encoding="utf-8")
+print(text)
