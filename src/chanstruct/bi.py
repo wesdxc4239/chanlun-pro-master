@@ -162,6 +162,31 @@ class BiBuilder:
                 break
         return None
 
+    def _prev_pen_end_fx(self, fx: Fractal) -> Optional[Fractal]:
+        """以 fx 为终点的那一笔的终点分型（用于缺口接缝判定）。"""
+        if (self.end_fx is not None and self.start_fx is not None
+                and self.end_fx.m_idx == fx.m_idx):
+            return self.end_fx
+        for bi in reversed(self.bis):
+            if bi.end.m_idx == fx.m_idx:
+                return bi.end
+            if bi.end.m_idx < fx.m_idx:
+                break
+        return None
+
+    def _prev_pen_is_gap(self) -> bool:
+        """上一笔是否是 R 缺口笔（禁止缺口笔连环插笔）。"""
+        if getattr(self, "_checking_gap", False):
+            # 递归保护：正在判定缺口笔时只回看已确认的笔，避免自递归。
+            return bool(self.bis and self.bis[-1].is_gap_pen)
+        if self.end_fx is not None and self.start_fx is not None:
+            self._checking_gap = True
+            try:
+                return self._gap_pen(self.start_fx, self.end_fx)
+            finally:
+                self._checking_gap = False
+        return bool(self.bis and self.bis[-1].is_gap_pen)
+
     def _gap_pen(self, a: Fractal, b: Fractal) -> bool:
         """R 类缺口笔（2026-12-27 裁定，解决 C-02）。
 
@@ -180,6 +205,14 @@ class BiBuilder:
             return False
         prev_dir = self._prev_bi_dir_at(a)
         if prev_dir is None or prev_dir == gap_dir:
+            return False
+        # 2026-12-27 裁定 R7：缺口成笔只发生在「笔接缝」上。
+        # 近端 K 必须正好是前一笔终点的下一根（缺口紧接前一笔终点、中间无普通K），
+        # 且前一笔本身不能是缺口笔（否则会连环插笔，09-02 曾出现 4 根连续缺口笔）。
+        prev_end = self._prev_pen_end_fx(a)
+        if prev_end is None or prev_end.extreme_src != a.extreme_src:
+            return False
+        if self._prev_pen_is_gap():
             return False
         if gap_dir == "down":
             if b.kind != "bottom":
@@ -243,6 +276,9 @@ class BiBuilder:
                 continue
             if best is None or _more_extreme(cand, best):
                 best = cand
+        if best is not None and self._gap_pen(start, best):
+            # 记录「本笔是 R 缺口笔」，供 _make 打标（_make 时状态已推进，无法重算）。
+            self._gap_pair = (start.m_idx, best.m_idx)
         return best or self.end_fx
 
     # ---------------- 端点同步 ----------------
@@ -323,6 +359,20 @@ class BiBuilder:
         self._moved(prev, "end", old_prev_end, best, "repick_prev_start")
 
     # ---------------- 成笔 ----------------
+    def _is_struct_gap_pen(self, start: Fractal, end: Fractal) -> bool:
+        """结构打标：起点 K 的下一位有同向严格缺口、且本笔短于最小K线数 -> R 缺口笔。
+
+        只按几何判定，不依赖构造时的状态（`_gap_pen` 需要前一笔信息，`_make` 时已推进）。
+        """
+        if self.bars is None:
+            return False
+        g = self._strict_gap_at(start.extreme_src + 1)
+        if g is None:
+            return False
+        if ("down" if start.kind == "top" else "up") != g:
+            return False
+        return (end.extreme_src - start.extreme_src + 1) < 5
+
     def _make(self, start: Fractal, end: Fractal, confirmed_at: int) -> Bi:
         return Bi(
             idx=len(self.bis),
@@ -337,7 +387,7 @@ class BiBuilder:
             tentative=False,
             extended=len(self.end_pool) > 1,
             standardized=False,
-            is_gap_pen=self._gap_pen(start, end),
+            is_gap_pen=self._is_struct_gap_pen(start, end),
             pending_chain=[
                 {"m_idx": f.m_idx, "dt": f.dt.date().isoformat(), "price": f.price, "kind": f.kind}
                 for f in self.end_pool
