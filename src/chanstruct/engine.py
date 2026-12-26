@@ -14,6 +14,7 @@ from .bi import BiBuilder, build_bis
 from .config import ChanConfig
 from .divergence import Divergence, DivergenceDetector
 from .fractal import FractalDetector, detect_fractals
+from .gates import AuditLog
 from .inclusion import InclusionProcessor, process_inclusion_batch
 from .macd import Macd
 from .pivot import PivotBuilder
@@ -32,15 +33,21 @@ class ChanEngine:
         self.sink = sink
         self.bars: List[Bar] = []
         self.macd = Macd(self.cfg.macd_fast, self.cfg.macd_slow, self.cfg.macd_signal)
+        self.audit = AuditLog()
         self.inclusion = InclusionProcessor(self.cfg)
         self.fractals = FractalDetector(self.cfg, self.bars)
         self.bi = BiBuilder(self.cfg, self.bars)
-        self.segments = SegmentBuilder(self.cfg, self.cfg.level, self.bars)
+        self.segments = SegmentBuilder(self.cfg, self.cfg.level, self.bars, audit=self.audit)
         self.pivots = PivotBuilder(self.cfg, self.cfg.level, self.bars)
         self.rungs = RungBuilder(self.cfg, self.cfg.level, self.bars)
         self.trends: List = []
         self.divergences: List[Divergence] = []
         self.signals = SignalBuilder(self.cfg, symbol, self.cfg.level)
+
+    @property
+    def audit_events(self) -> List[Dict[str, Any]]:
+        """结构门禁产生的事件（PR1：仅线段链门 G1；为空表示无违规）。"""
+        return self.audit.to_list()
 
     # ---- 增量 ----
     def update(self, bar: Bar) -> List[Signal]:
@@ -149,6 +156,7 @@ class ChanEngine:
             "symbol": self.symbol,
             "bars": [b.to_dict() for b in self.bars],
             "snapshot": self.snapshot().to_dict(),
+            "audit_events": self.audit_events,
         }
 
     @classmethod

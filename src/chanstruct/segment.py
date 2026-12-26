@@ -21,6 +21,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .config import ChanConfig
+from .gates import AuditLog, check_segment_chain
 from .inclusion import is_contained
 from .types import Bar, Bi, FeatureElement, Segment
 
@@ -95,12 +96,14 @@ class SegmentBuilder:
     """流式线段构建：特征序列分型唯一通道。"""
 
     def __init__(self, cfg: ChanConfig, level: str = "1m", bars: Optional[Sequence[Bar]] = None,
-                 forbidden: Optional[Sequence[int]] = None, reverse_scan: bool = False):
+                 forbidden: Optional[Sequence[int]] = None, reverse_scan: bool = False,
+                 audit: Optional[AuditLog] = None):
         self.cfg = cfg
         self.level = level
         self.bars = bars
         self.bis: List[Bi] = []
         self.segments: List[Segment] = []
+        self.audit = audit if audit is not None else AuditLog()
         self.cur_start = 0
         self.cur_dir: Optional[str] = None
         # 兼容旧调用签名；新口径不再有“笔破坏禁忌端点”与“校正重建”分叉。
@@ -133,15 +136,18 @@ class SegmentBuilder:
                 self.cur_dir = self.bis[self.cur_start].direction
             found = self._find_end()
             if found is None:
-                # 单笔尖峰无法成段：只作连接笔，下一段从紧随其后的反向笔起算。
+                # 旧实现：孤峰起始笔被当作“连接笔”直接 cur_start += 1 跳过（该笔不属于任何线段，
+                # 造成 9 处断链、7 处同向相邻）。现在禁止丢弃：先撤销“让位”再找一次，
+                # 让孤峰笔作为本段起点、吞并其后的反向段；仍找不到则保留为未确认尾段。
                 up = self.cur_dir == "up"
-                if self.cur_start + 1 < len(self.bis) and self._leading_spike(self.cur_start, up):
-                    self.cur_start += 1
-                    self.cur_dir = self.bis[self.cur_start].direction
-                    continue
-                break
+                if (self.cur_start + 1 < len(self.bis)
+                        and self._leading_spike(self.cur_start, up)):
+                    found = self._find_end(allow_yield=False)
+                if found is None:
+                    break
             k, case, meta = found
             seg = self._make(self.cur_start, k, case=case, meta=meta)
+            check_segment_chain(seg, self.segments[-1] if self.segments else None, self.audit)
             out.append(seg)
             self.segments.append(seg)
             self.cur_start = k + 1
@@ -152,10 +158,13 @@ class SegmentBuilder:
         return out
 
     # ---- 端点搜索 ----
-    def _find_end(self):
+    def _find_end(self, allow_yield: bool = True):
         """逐候选端点扫描，返回 (终点笔下标, case, meta)。
 
         候选端点只取同向笔（与线段方向一致），按时间从早到晚；一旦命中即结束。
+        allow_yield=True 时保留原「让位」规则：起始笔是孤峰且紧随其后的反向笔能独立成段，
+        则本段让位于它（但若因此找不到端点，_drain 会以 allow_yield=False 重试，
+        由孤峰笔作为本段起点，确保不丢笔）。
         """
         s = self.cur_start
         up = self.cur_dir == "up"
@@ -165,8 +174,7 @@ class SegmentBuilder:
             if res is None:
                 continue
             # 起始单笔是孤峰时，若紧随其后的反向笔已能独立成段，则本段应让位于它。
-            if (self._leading_spike(s, up)
-                    and self._has_inner_segment(s, res[0], up)):
+            if allow_yield and self._leading_spike(s, up) and self._has_inner_segment(s, res[0], up):
                 continue
             return res
         return None
