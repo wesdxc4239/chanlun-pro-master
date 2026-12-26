@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ChanOps 结构原型 · 1 分钟主图（仅 PR1）</title>
+<style>
+  :root{
+    --bg:#0a111d;--panel:#101a2b;--panel2:#0d1626;--line:#1e2b40;--txt:#e6edf7;--mut:#8fa3bf;
+    --up:#ef4444;--down:#22c55e;--bi:#8b98ad;--seg:#3b82f6;--rung:#a855f7;--ctr:#f59e0b;--gray:#6b7280;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font:13px/1.55 "Segoe UI",system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+  .banner{position:sticky;top:0;z-index:40;background:linear-gradient(90deg,#7f1d1d,#9a3412 55%,#a16207);
+    color:#fff;padding:9px 18px;font-weight:600;font-size:13px;border-bottom:1px solid #ea580c;
+    box-shadow:0 2px 10px rgba(0,0,0,.35)}
+  .banner small{display:block;font-weight:400;opacity:.92;margin-top:2px;font-size:11.5px}
+  header{padding:12px 18px 8px;display:flex;gap:16px;align-items:flex-end;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+  h1{font-size:16.5px;margin:0;font-weight:650}
+  h1 span{color:var(--mut);font-weight:400;font-size:12px;margin-left:10px}
+  .meta{color:var(--mut);font-size:11.5px}
+  .chips{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+  .chip{padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--mut);font-size:11px}
+  .chip.warn{color:#fdba74;border-color:#9a3412}
+  .chip.ok{color:#86efac;border-color:#166534}
+  .wrap{padding:0 18px 36px}
+  h2{font-size:13.5px;margin:16px 0 8px;font-weight:650;display:flex;gap:8px;align-items:baseline}
+  h2 em{font-style:normal;color:var(--mut);font-weight:400;font-size:11.5px}
+  .recon{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 11px}
+  .card .k{color:var(--mut);font-size:11px;display:flex;justify-content:space-between;gap:6px}
+  .card .v{font-size:15px;font-weight:650;margin-top:3px}
+  .card .n{color:var(--mut);font-size:10.8px;margin-top:2px;line-height:1.5}
+  .before{color:#f87171}.after{color:#4ade80}
+  .arrow{color:var(--mut);margin:0 5px;font-weight:400}
+  .toolbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:var(--panel2);
+    border:1px solid var(--line);border-radius:8px;padding:7px 10px;margin:8px 0}
+  .toolbar label{display:flex;gap:5px;align-items:center;color:var(--mut);cursor:pointer;font-size:12px}
+  .toolbar input[type=checkbox]{accent-color:#3b82f6}
+  .toolbar .sep{width:1px;height:18px;background:var(--line)}
+  .toolbar button{background:#122036;color:var(--txt);border:1px solid var(--line);border-radius:6px;
+    padding:3px 8px;cursor:pointer;font-size:11.5px}
+  .toolbar button:hover{border-color:#3b82f6}
+  .toolbar button.on{border-color:#3b82f6;color:#93c5fd}
+  .replay{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .replay input[type=range]{width:210px;accent-color:#3b82f6}
+  .replay .t{font-family:ui-monospace,Consolas,monospace;font-size:11.5px;color:#93c5fd;min-width:150px}
+  .chartbox{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+  #mainChart{height:470px}
+  .chartbox canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+  .chartbox .ov{pointer-events:none}
+  .chartbox .tip{position:absolute;pointer-events:none;background:rgba(8,13,22,.96);border:1px solid var(--line);
+    border-radius:6px;padding:6px 8px;font-size:11.5px;max-width:360px;display:none;z-index:8;line-height:1.55}
+  .legend{padding:6px 10px;color:var(--mut);font-size:11px;border-top:1px solid var(--line);display:flex;gap:12px;flex-wrap:wrap}
+  .legend i{display:inline-block;width:13px;height:3px;border-radius:2px;margin-right:4px;vertical-align:middle}
+  details{margin-top:8px;background:var(--panel2);border:1px solid var(--line);border-radius:8px}
+  summary{cursor:pointer;padding:8px 12px;color:var(--mut);font-size:12px;user-select:none}
+  .secondary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:0 8px 8px}
+  @media (max-width:1100px){.secondary{grid-template-columns:1fr}}
+  .sub{background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+  .sub .h{padding:5px 8px;font-size:11.5px;color:var(--mut);border-bottom:1px solid var(--line);display:flex;justify-content:space-between}
+  .sub .c{position:relative;height:190px}
+  .sub .c canvas{position:absolute;inset:0;width:100%;height:100%}
+  .sub .c .tip{position:absolute;pointer-events:none;background:rgba(8,13,22,.96);border:1px solid var(--line);
+    border-radius:6px;padding:5px 7px;font-size:11px;display:none;z-index:5}
+  .badge{background:#1f2937;border:1px solid #374151;color:#9ca3af;border-radius:4px;padding:1px 6px;font-size:10.5px}
+  .unrepaired{background:#0c1119;border:1px solid #1f2937;border-radius:8px;opacity:.92}
+  .unrepaired .gname{padding:9px 12px;color:#9ca3af;font-size:12px;font-weight:600;border-bottom:1px solid #1b2433;background:#0e1420}
+  .unrepaired ul{list-style:none;margin:0;padding:4px 12px 10px}
+  .unrepaired li{display:flex;gap:9px;padding:4px 0;border-bottom:1px dashed #18202e;font-size:11.8px;color:#8b95a5}
+  .unrepaired li:last-child{border-bottom:0}
+  .unrepaired .code{flex:0 0 74px;color:#6b7280;font-family:ui-monospace,Consolas,monospace;font-size:10.8px;padding-top:1px}
+  .kv{display:grid;grid-template-columns:150px 1fr;gap:4px 10px;font-size:12px;background:var(--panel);
+    border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+  .kv .k{color:var(--mut)}
+  .mono{font-family:ui-monospace,Consolas,monospace;word-break:break-all}
+  .note{color:var(--mut);font-size:11.3px;margin:6px 2px 0;line-height:1.7}
+  .foot{color:var(--mut);font-size:11px;margin-top:16px;border-top:1px solid var(--line);padding-top:10px;line-height:1.8}
+  .warnbox{background:#1c1207;border:1px solid #92400e;border-radius:8px;padding:8px 11px;color:#fdba74;font-size:11.8px;margin-top:8px}
+</style>
+</head>
+<body>
+<div class="banner">
+  结构原型 · 只完成 PR1；中枢 / 背驰 / 买卖点 / 回放 <b>未修复</b>；审计 45 项仅 <b>12 PASS</b>；<b>禁止用于交易判断</b>。
+  <small>本页用于肉眼确认 PR1 的两项修复（线段链连续、笔时间戳一致）。灰点/灰菱是旧链路的占位，不是有效信号。</small>
+</div>
+
+<header>
+  <div>
+    <h1 id="title">—<span id="subtitle"></span></h1>
+    <div class="meta" id="metaLine"></div>
+  </div>
+  <div class="chips" id="headChips"></div>
+</header>
+
+<div class="wrap">
+  <h2>一、结构对账 <em>修复前 → 修复后；数字取自本次重建制品，不是手写</em></h2>
+  <div class="recon" id="reconCards"></div>
+  <div class="note" id="reconNote"></div>
+
+  <h2>二、1 分钟主图 <em>笔 / 线段 / 中枢 / 走势段；日线·30m·5m 只在下方折叠副图</em></h2>
+  <div class="toolbar">
+    <label><input type="checkbox" id="lyBi"> 笔</label>
+    <label><input type="checkbox" id="lySeg" checked> 线段</label>
+    <label><input type="checkbox" id="lyRung" checked> 走势段</label>
+    <label><input type="checkbox" id="lyCtr" checked> 中枢框</label>
+    <label><input type="checkbox" id="lyGray" checked> 旧信号灰点（未修复）</label>
+    <span class="sep"></span>
+    <button data-span="1">近 1 日</button>
+    <button data-span="5" class="on">近 5 日</button>
+    <button data-span="20">近 20 日</button>
+    <button data-span="0">全部 16320 根</button>
+    <span class="sep"></span>
+    <div class="replay">
+      <label><input type="checkbox" id="replayOn"> 回放游标</label>
+      <input type="range" id="cursor" min="1" max="10" value="10" disabled>
+      <span class="t" id="cursorT"></span>
+    </div>
+  </div>
+  <div class="warnbox">
+    回放仍是<b>全样本过滤</b>：它只是把 bar 和已确认对象按游标裁掉，<b>stateAt 未实现</b>，
+    所以它<b>不能作为“无未来数据”的证据</b>（CHK-051/052 仍是 FAIL）。
+  </div>
+  <div class="chartbox" id="mainChart">
+    <canvas class="cv"></canvas><canvas class="ov ovl"></canvas><div class="tip"></div>
+  </div>
+  <div class="legend" id="mainLegend"></div>
+
+  <details id="secWrap">
+    <summary>展开副图：日线 / 30 分钟 / 5 分钟（仅聚合参考，不是主视觉，也不参与结构计算）</summary>
+    <div class="secondary" id="secondary"></div>
+  </details>
+
+  <h2>三、未修复层（33 个 FAIL，灰显） <em>按结构 / 中枢 / 背驰 / 回放 / 工程质量分组；每条一句人话</em></h2>
+  <div id="unrepaired"></div>
+  <div class="note">
+    买卖点在本页只以灰点 / 灰菱出现，标签“未修复”，并在图例中说明；<b>不画成有效信号</b>。
+    为什么没修：PR1 只做 CHK-010/011/013（线段链与笔时间戳），中枢、背驰、回放各自需要独立 PR。
+  </div>
+
+  <h2>四、数据健康 <em>数字来自 manifest</em></h2>
+  <div class="kv" id="healthBox"></div>
+
+  <div class="foot" id="foot"></div>
+</div>
+
+<script>
+const D = __DATA__;
+const M = D.manifest;
+const $ = (s,r=document)=>r.querySelector(s);
+const $$ = (s,r=document)=>Array.from(r.querySelectorAll(s));
+const fmt = (v,n=2)=> (v==null||Number.isNaN(v))?'—':Number(v).toFixed(n);
+const esc = s => String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const state = {replay:false, cursor:M.bar_count-1};
+const layers = {
+  bi:()=>$('#lyBi').checked, seg:()=>$('#lySeg').checked,
+  rung:()=>$('#lyRung').checked, ctr:()=>$('#lyCtr').checked,
+  gray:()=>$('#lyGray').checked
+};
+
+/* ---------------- 顶栏 / 对账 / 健康 / 底栏 ---------------- */
+function renderHead(){
+  $('#title').firstChild.nodeValue = D.meta.name + ' ' + D.meta.symbol + ' · 1 分钟结构原型';
+  $('#subtitle').textContent = '只完成 PR1，其余层未修复';
+  $('#metaLine').textContent = `${M.range[0]} ~ ${M.range[1]} · ${M.bar_count} 根 / ${M.days} 交易日 · 引擎 ${M.engine_commit} · 口径 ${M.spec_version}`;
+  $('#headChips').innerHTML = [
+    `<span class="chip warn">结构原型 · 非生产</span>`,
+    `<span class="chip">engine ${esc(M.engine_commit)}</span>`,
+    `<span class="chip">config ${esc(M.config_hash)}</span>`,
+    `<span class="chip warn">审计 45 项：12 PASS / 33 FAIL</span>`
+  ].join('');
+}
+function renderRecon(){
+  $('#reconCards').innerHTML = D.reconciliation.map(r=>{
+    const good = (r.name.includes('中枢') || String(r.before) !== String(r.after));
+    return `<div class="card">
+      <div class="k"><span>${esc(r.name)}</span><span class="badge">${String(r.before)!==String(r.after)?'变化':'未变'}</span></div>
+      <div class="v"><span class="before">${r.before}</span><span class="arrow">→</span><span class="after">${r.after}</span></div>
+      <div class="n">${esc(r.note)}</div></div>`;
+  }).join('');
+  $('#reconNote').innerHTML = `数据来源：<b>引擎 ${esc(M.engine_commit)}</b> + 本次重建制品（结构哈希 <span class="mono">${esc(M.structure_hash.slice(0,16))}…</span>）；
+    修复前的数字取自 <span class="mono">docs/audit/chanops_20261226</span> 里的旧制品，未覆盖、未改写。`;
+}
+function renderHealth(){
+  const h = D.health;
+  const rows = [
+    ['K 线根数', `${h.bar_count} 根（每日 ${h.per_day} 根 × ${h.days} 日）`],
+    ['缺根', `${h.missing_bars} 根`],
+    ['零成交分钟', `${h.zero_volume_bars} 根，全部在 ${h.zero_volume_at.join(' / ')}（每日收盘那根）`],
+    ['午休断档', `${h.lunch_gaps} 处（11:30→13:00，正常）`],
+    ['复权', h.adjusted],
+    ['标的性质', h.symbol_role],
+    ['范围', `${h.range[0]} ~ ${h.range[1]}`],
+    ['CSV', `${esc(M.csv_name)} · ${M.csv_bytes} B · sha256 ${esc(M.csv_sha256)}`]
+  ];
+  $('#healthBox').innerHTML = rows.map(([k,v])=>
+    `<div class="k">${k}</div><div>${k==='CSV'?'<span class="mono" style="font-size:10.5px">'+v+'</span>':esc(v)}</div>`).join('');
+}
+function renderUnrepaired(){
+  $('#unrepaired').innerHTML = D.unrepaired.groups.map(g=>`
+    <div class="unrepaired" style="margin-bottom:8px">
+      <div class="gname">${esc(g.name)}</div>
+      <ul>${g.items.map(it=>`<li><span class="code">${esc(it.code)}</span><span>${esc(it.text)}</span></li>`).join('')}</ul>
+    </div>`).join('');
+}
+function renderFoot(){
+  $('#foot').innerHTML = `构建清单（manifest v${esc(M.schema_version)}）：引擎 commit <span class="mono">${esc(M.engine_commit)}</span> ·
+    分支 ${esc(M.engine_branch)} · config_hash <span class="mono">${esc(M.config_hash)}</span> · 口径版本 ${esc(M.spec_version)} ·
+    笔口径 ${esc(M.pen_mode)} · bar 数 ${M.bar_count} · CSV <span class="mono">${esc(M.csv_name)}</span> sha256
+    <span class="mono">${esc(M.csv_sha256)}</span> · 结构哈希 <span class="mono">${esc(M.structure_hash)}</span> ·
+    生成时间 ${esc(M.generated_at)}<br>
+    <b>本页是结构原型：只证明 PR1 的线段链连续与笔时间戳一致；中枢、背驰、买卖点、回放均未修复，禁止用于交易判断。</b>`;
+}
+function renderLegend(){
+  $('#mainLegend').innerHTML =
+    `<span><i style="background:var(--bi)"></i>笔（缩放到足够大才显示编号）</span>
+     <span><i style="background:var(--seg)"></i>线段</span>
+     <span><i style="background:var(--rung);height:5px"></i>走势段（粗虚线=未完成）</span>
+     <span><i style="background:var(--ctr)"></i>中枢（实线 ZG/ZD，虚线 GG/DD）</span>
+     <span style="color:#9ca3af">● 灰点 = 旧背驰点（5 个，未修复，不是买点）</span>
+     <span style="color:#9ca3af">◇ 灰菱 = 旧三类点（25 个，未修复）</span>`;
+}
+
+/* ---------------- 图表引擎 ---------------- */
+function makeChart(host, data, opt){
+  const cv = $('.cv', host), ov = $('.ovl', host), ctx = cv.getContext('2d'), octx = ov.getContext('2d');
+  const tip = $('.tip', host);
+  const N = data.n, perDay = data.perDay || 240;
+  let view = {i0:0, i1:N-1}, G=null, hover=null, drag=null, raf=0;
+  const MIN_SPAN = 40;
+
+  const schedule = ()=>{ if(raf) return; raf=requestAnimationFrame(()=>{raf=0; draw();}); };
+  function clamp(){
+    const span = Math.max(MIN_SPAN, Math.min(N, view.i1-view.i0+1));
+    view.i1 = Math.max(0, Math.min(view.i1, N-1));
+    view.i0 = Math.max(0, Math.min(view.i0, view.i1-span+1));
+    if(view.i1-view.i0+1 < Math.min(MIN_SPAN,N)){ view.i0=Math.max(0,view.i1-MIN_SPAN+1); }
+  }
+  function setSpan(days){
+    if(!days){ view={i0:0,i1:N-1}; }
+    else { const n=Math.min(N, Math.max(MIN_SPAN, days*perDay)); view={i0:Math.max(0,N-n), i1:N-1}; }
+    clamp(); schedule();
+  }
+  function barVisible(i){ return !state.replay || i <= state.cursor; }
+  function objVisible(o){ return !state.replay || (o.c1!=null ? o.c1<=state.cursor : o.e1<=state.cursor); }
+
+  function layout(){
+    const w=cv.clientWidth, h=cv.clientHeight;
+    const pad={l:6,r:56,t:8,b:18};
+    let mx=-1e9, mn=1e9;
+    for(let i=view.i0;i<=view.i1;i++){
+      if(!barVisible(i)) continue;
+      if(data.h[i]>mx)mx=data.h[i];
+      if(data.l[i]<mn)mn=data.l[i];
+    }
+    if(mx<=mn){mx+=1;mn-=1;}
+    const sp=mx-mn; mx+=sp*0.07; mn-=sp*0.07;
+    const plotW=Math.max(1,w-pad.l-pad.r);
+    G={left:pad.l,right:w-pad.r,top:pad.t,bottom:h-pad.b,mx,mn,plotW,
+       step:plotW/(view.i1-view.i0+1)};
+    G.ph=h-pad.t-pad.b-4;
+    return G;
+  }
+  const px = v => G.top+(G.mx-v)/(G.mx-G.mn)*G.ph;
+  const gx = i => G.left+(i-view.i0+0.5)*G.step;
+
+  function drawGrid(w,h){
+    ctx.strokeStyle='#182337'; ctx.fillStyle='#7f92ad'; ctx.font='10px ui-monospace,Consolas,monospace'; ctx.lineWidth=1;
+    for(let k=0;k<=4;k++){
+      const v=G.mn+(G.mx-G.mn)*k/4, y=px(v);
+      ctx.beginPath(); ctx.moveTo(G.left,y); ctx.lineTo(G.right,y); ctx.stroke();
+      ctx.fillText(v.toFixed(2), G.right+5, y+3.5);
+    }
+    const nT=Math.min(7, Math.max(3, Math.floor(w/110)));
+    for(let k=0;k<=nT;k++){
+      const idx=Math.round(view.i0+(view.i1-view.i0)*k/nT);
+      if(idx<0||idx>=N) continue;
+      const x=gx(idx);
+      ctx.strokeStyle='#152030'; ctx.beginPath(); ctx.moveTo(x,G.top); ctx.lineTo(x,G.bottom); ctx.stroke();
+      const txt=data.axis(idx), tw=ctx.measureText(txt).width;
+      ctx.fillStyle='#6f839e';
+      ctx.fillText(txt, Math.min(Math.max(x-tw/2,G.left), G.right-tw), h-5);
+    }
+  }
+
+  function drawBars(){
+    const bw=Math.max(1,Math.min(9,G.step*0.62));
+    if(G.step>=1.2){
+      for(let i=view.i0;i<=view.i1;i++){
+        if(!barVisible(i)) continue;
+        const x=gx(i), up=data.c[i]>=data.o[i];
+        ctx.strokeStyle=up?'#ef4444':'#22c55e'; ctx.fillStyle=up?'#ef4444':'#22c55e'; ctx.lineWidth=1;
+        ctx.beginPath(); ctx.moveTo(x,px(data.h[i])); ctx.lineTo(x,px(data.l[i])); ctx.stroke();
+        const y1=px(Math.max(data.o[i],data.c[i])), y2=px(Math.min(data.o[i],data.c[i]));
+        if(bw<=1.5) ctx.fillRect(x-0.5,y1,1,Math.max(1,y2-y1));
+        else ctx.fillRect(x-bw/2,y1,bw,Math.max(0.8,y2-y1));
+      }
+      return;
+    }
+    const ncol=Math.max(1,Math.floor(G.plotW));
+    const cnt=new Int32Array(ncol), o=new Float64Array(ncol), hi=new Float64Array(ncol),
+          lo=new Float64Array(ncol), c=new Float64Array(ncol);
+    for(let i=view.i0;i<=view.i1;i++){
+      if(!barVisible(i)) continue;
+      let k=Math.floor((i-view.i0)*G.step); if(k<0)k=0; if(k>ncol-1)k=ncol-1;
+      if(cnt[k]===0){ o[k]=data.o[i]; hi[k]=data.h[i]; lo[k]=data.l[i]; }
+      if(data.h[i]>hi[k])hi[k]=data.h[i];
+      if(data.l[i]<lo[k])lo[k]=data.l[i];
+      c[k]=data.c[i]; cnt[k]++;
+    }
+    for(let k=0;k<ncol;k++){
+      if(!cnt[k]) continue;
+      const up=c[k]>=o[k], x=G.left+k+0.5;
+      ctx.strokeStyle=up?'#ef4444':'#22c55e'; ctx.fillStyle=up?'#ef4444':'#22c55e'; ctx.lineWidth=1;
+      const yh=px(hi[k]), yl=px(lo[k]);
+      if(yl-yh>1.4){ctx.beginPath();ctx.moveTo(x,yh);ctx.lineTo(x,yl);ctx.stroke();}
+      const y1=px(Math.max(o[k],c[k])), y2=px(Math.min(o[k],c[k]));
+      ctx.fillRect(G.left+k,Math.min(y1,y2),1,Math.max(1,Math.abs(y2-y1)));
+    }
+  }
+
+  function drawPivots(){
+    if(!layers.ctr()) return;
+    const curIdx = state.replay ? state.cursor : N-1;
+    for(const p of data.pivots){
+      if(!objVisible(p)) continue;
+      if(p.e<view.i0 || p.s>view.i1) continue;
+      const s=Math.max(p.s,view.i0), e=Math.min(p.e,view.i1,curIdx);
+      const x1=gx(s), x2=gx(e);
+      const y1=px(p.zg), y2=px(p.zd);
+      ctx.fillStyle='rgba(245,158,11,.10)';
+      ctx.fillRect(x1,y1,Math.max(1,x2-x1),Math.max(1,y2-y1));
+      ctx.strokeStyle='rgba(245,158,11,.7)'; ctx.lineWidth=1;
+      ctx.strokeRect(x1,y1,Math.max(1,x2-x1),Math.max(1,y2-y1));
+      if(p.gg>p.zg || p.dd<p.zd){
+        ctx.save(); ctx.setLineDash([2,3]); ctx.strokeStyle='rgba(245,158,11,.35)';
+        ctx.strokeRect(x1,px(p.gg),Math.max(1,x2-x1),Math.max(1,px(p.dd)-px(p.gg)));
+        ctx.restore();
+      }
+      if(G.step>=0.9 && x2-x1>18){
+        ctx.fillStyle='#f59e0b'; ctx.font='9.5px ui-monospace,monospace';
+        ctx.fillText('C'+p.i, x1+2, y1-2);
+      }
+    }
+  }
+
+  function drawLines(list,color,width,prefix,labelMin,dash){
+    if(!list.length) return;
+    ctx.strokeStyle=color; ctx.lineWidth=width; ctx.lineJoin='round';
+    for(const o of list){
+      if(!objVisible(o)) continue;
+      if(o.e<view.i0 || o.s>view.i1 || o.e<=o.s) continue;
+      const a=Math.max(o.s,view.i0), b=Math.min(o.e,view.i1);
+      const ya=a===o.s?o.sp:(o.sp+(o.ep-o.sp)*(a-o.s)/Math.max(1,o.e-o.s));
+      const yb=b===o.e?o.ep:(o.sp+(o.ep-o.sp)*(b-o.s)/Math.max(1,o.e-o.s));
+      ctx.save(); if(o.tent) ctx.setLineDash([4,3]);
+      ctx.beginPath(); ctx.moveTo(gx(a),px(ya)); ctx.lineTo(gx(b),px(yb)); ctx.stroke();
+      ctx.restore();
+      if(prefix && G.step>=labelMin){
+        const xm=gx((a+b)/2), ym=px((ya+yb)/2);
+        if(xm<G.left||xm>G.right) continue;
+        const t=prefix+o.i, tw=ctx.measureText(t).width;
+        ctx.fillStyle='rgba(10,17,29,.78)'; ctx.fillRect(xm-tw/2-2, ym-11, tw+4, 11);
+        ctx.fillStyle=color; ctx.font='9.5px ui-monospace,monospace';
+        ctx.fillText(t, xm-tw/2, ym-2);
+      }
+    }
+  }
+
+  function drawGray(){
+    if(!layers.gray() || !data.gray) return;
+    const cur = state.replay ? state.cursor : N-1;
+    for(const d of data.gray.div){
+      if(d.s1>cur || d.s1<view.i0 || d.s1>view.i1) continue;
+      const x=gx(d.s1), y=px(d.price);
+      ctx.fillStyle='rgba(156,163,175,.55)';
+      ctx.beginPath(); ctx.arc(x,y,3,0,Math.PI*2); ctx.fill();
+      ctx.strokeStyle='rgba(156,163,175,.35)'; ctx.lineWidth=1;
+      ctx.beginPath(); ctx.arc(x,y,5.5,0,Math.PI*2); ctx.stroke();
+      if(G.step>=0.8){
+        ctx.fillStyle='#9ca3af'; ctx.font='9.5px "PingFang SC",sans-serif';
+        ctx.fillText('未修复', x+7, y+3);
+      }
+    }
+    for(const t of data.gray.tp){
+      if(t.s1>cur || t.s1<view.i0 || t.s1>view.i1) continue;
+      const x=gx(t.s1), y=px(t.price);
+      ctx.strokeStyle='rgba(156,163,175,.55)'; ctx.lineWidth=1;
+      ctx.beginPath(); ctx.moveTo(x,y-4); ctx.lineTo(x+4,y); ctx.lineTo(x,y+4); ctx.lineTo(x-4,y);
+      ctx.closePath(); ctx.stroke();
+    }
+  }
+
+  function drawCross(i){
+    octx.clearRect(0,0,ov.clientWidth,ov.clientHeight);
+    if(i==null||i<0||i>=N||!G) return;
+    const x=gx(i), y=px(data.c[i]);
+    octx.save(); octx.setLineDash([3,3]); octx.strokeStyle='#5b7fb5'; octx.lineWidth=1;
+    octx.beginPath(); octx.moveTo(x,G.top); octx.lineTo(x,G.bottom); octx.stroke();
+    octx.beginPath(); octx.moveTo(G.left,y); octx.lineTo(G.right,y); octx.stroke();
+    octx.restore();
+    octx.font='10px ui-monospace,monospace';
+    const t=data.time(i), tw=octx.measureText(t).width;
+    const bx=Math.min(Math.max(x-tw/2-3,G.left),G.right-tw-6);
+    octx.fillStyle='#93b4e6'; octx.fillRect(bx,G.bottom+1,tw+6,13);
+    octx.fillStyle='#0a111d'; octx.fillText(t,bx+3,G.bottom+11);
+    octx.fillStyle='#93b4e6';
+    octx.fillText(fmt(data.c[i]), G.right+5, Math.max(y-3,G.top+9));
+  }
+
+  function draw(){
+    layout();
+    const w=cv.clientWidth, h=cv.clientHeight;
+    ctx.clearRect(0,0,w,h);
+    drawGrid(w,h);
+    drawBars();
+    drawPivots();
+    if(layers.rung()) drawLines(data.layers.rung,'#a855f7',2.2,'#',1.2,true);
+    if(layers.seg()) drawLines(data.layers.seg,'#3b82f6',1.5,'S',2.4,false);
+    if(layers.bi()) drawLines(data.layers.bi,'#8b98ad',0.9,'b',3.2,false);
+    drawGray();
+    if(hover!=null) drawCross(hover);
+  }
+
+  const xToIndex = x => { if(!G) return null; const i=Math.floor((x-G.left)/G.step)+view.i0;
+    return Math.max(0, Math.min(N-1, i)); };
+  function zoomAt(x,factor){
+    if(!G) layout();
+    const span=view.i1-view.i0+1;
+    let n=Math.round(span*factor); n=Math.max(MIN_SPAN,Math.min(N,n));
+    const ratio=Math.max(0,Math.min(1,(x-G.left)/Math.max(1,G.plotW)));
+    const anchor=view.i0+ratio*(span-1);
+    let a=Math.round(anchor-ratio*(n-1));
+    view.i0=Math.max(0,a); view.i1=Math.min(N-1,view.i0+n-1);
+    clamp(); schedule();
+  }
+  function panPx(dx){
+    if(!G) layout();
+    const shift=dx/G.step;
+    view.i0=Math.round(Math.max(0, Math.min(N-1, view.i0-shift)));
+    view.i1=Math.round(Math.max(0, Math.min(N-1, view.i1-shift)));
+    clamp(); schedule();
+  }
+  const rel = e => { const r=host.getBoundingClientRect(); return {x:e.clientX-r.left, y:e.clientY-r.top}; };
+
+  host.addEventListener('pointerdown',e=>{
+    if(e.button!==0) return;
+    const p=rel(e); drag={x:p.x, moved:0}; host.setPointerCapture(e.pointerId);
+  });
+  host.addEventListener('pointermove',e=>{
+    const p=rel(e);
+    if(drag){ const dx=p.x-drag.x; drag.x=p.x; drag.moved+=Math.abs(dx);
+      if(dx) { panPx(dx); tip.style.display='none'; } return; }
+    const i=xToIndex(p.x); if(i==null) return;
+    hover=i; drawCross(i); showTip(i,p);
+  });
+  host.addEventListener('pointerup',()=>{ drag=null; });
+  host.addEventListener('pointerleave',()=>{ tip.style.display='none'; octx.clearRect(0,0,ov.clientWidth,ov.clientHeight); hover=null; });
+  host.addEventListener('dblclick',()=>setSpan(0));
+  host.addEventListener('wheel',e=>{
+    e.preventDefault(); const p=rel(e);
+    zoomAt(p.x, Math.exp((e.deltaMode===1?e.deltaY*16:e.deltaY)*0.0016));
+  },{passive:false});
+
+  function showTip(i,p){
+    const rows=[];
+    rows.push(`<b>${data.time(i)}</b> <span style="color:#8fa3bf">bar_1m #${i}</span>`);
+    rows.push(`开 ${fmt(data.o[i])} 高 ${fmt(data.h[i])} 低 ${fmt(data.l[i])} 收 ${fmt(data.c[i])}`);
+    if(data.gray){
+      const gd=data.gray.div.find(d=>d.s1===i);
+      if(gd) rows.push(`<span style="color:#9ca3af">灰点：旧背驰点 #${gd.i}（${esc(gd.action)}，未修复，不是买点）</span>`);
+      const gt=data.gray.tp.find(t=>t.s1===i);
+      if(gt) rows.push(`<span style="color:#9ca3af">灰菱：旧三类点（${gt.kind==='buy3'?'三买':'三卖'}，未修复）</span>`);
+    }
+    const hit=(list,name)=>{ for(let k=list.length-1;k>=0;k--){ const o=list[k];
+      if(o.s1<=i && i<=o.e1) return `${name} #${o.i} ${o.dir==='up'?'上涨':'下跌'} ${fmt(o.sp)}→${fmt(o.ep)}`; } return null; };
+    const h=hit(data.layers.rung,'走势段')||hit(data.layers.seg,'线段')||hit(data.layers.bi,'笔');
+    if(h) rows.push(`<span style="color:#93b4e6">${h}</span>`);
+    for(const pv of data.pivots){
+      if(pv.s1<=i && i<=pv.e1){ rows.push(`<span style="color:#f59e0b">中枢 C${pv.i}：ZG ${fmt(pv.zg)} / ZD ${fmt(pv.zd)}</span>`); break; }
+    }
+    tip.innerHTML=rows.join('<br>'); tip.style.display='block';
+    const tw=tip.offsetWidth, th=tip.offsetHeight;
+    tip.style.left=Math.min(p.x+14, host.clientWidth-tw-6)+'px';
+    tip.style.top=Math.max(4, Math.min(p.y+14, host.clientHeight-th-6))+'px';
+  }
+
+  function resize(){
+    const r=window.devicePixelRatio||1;
+    [cv,ov].forEach(c=>{
+      c.width=Math.max(1,Math.round(c.clientWidth*r));
+      c.height=Math.max(1,Math.round(c.clientHeight*r));
+      c.getContext('2d').setTransform(r,0,0,r,0,0);
+    });
+    draw();
+  }
+  window.addEventListener('resize',resize);
+  return {draw, resize, setSpan, get view(){return view;},
+    setEnd(c){ const span=view.i1-view.i0; view.i1=c; view.i0=Math.max(0,c-span); clamp(); schedule(); }};
+}
+
+/* ---------------- 数据适配 ---------------- */
+function mainData(){
+  const m = D.main, per = m.per_day;
+  return {
+    n: m.o.length, perDay: per,
+    o:m.o, h:m.h, l:m.l, c:m.c,
+    time:i => m.dates[Math.floor(i/per)] + ' ' + m.times[i],
+    axis:i => m.dates[Math.floor(i/per)].slice(5) + ' ' + m.times[i],
+    layers: m.layers, pivots: m.pivots,
+    gray: {div: m.gray_div.map(d=>({...d})), tp: m.gray_tp.map(t=>({...t}))}
+  };
+}
+function aggData(p){
+  return {
+    n:p.o.length, perDay: Math.max(1, Math.round(240/p.step)),
+    o:p.o, h:p.h, l:p.l, c:p.c,
+    time:i=>p.t[i], axis:i=>p.t[i].slice(5,16),
+    layers:p.layers, pivots:p.pivots, gray:null
+  };
+}
+
+let mainChart=null;
+function buildAll(){
+  mainChart = makeChart($('#mainChart'), mainData());
+  mainChart.setSpan(5);
+  mainChart.resize();
+
+  const host = $('#secondary');
+  for(const p of D.secondary){
+    const box=document.createElement('div'); box.className='sub';
+    box.innerHTML=`<div class="h"><span>${esc(p.label)} 副图</span><span>${p.o.length} 根</span></div>
+      <div class="c"><canvas class="cv"></canvas><canvas class="ov ovl"></canvas><div class="tip"></div></div>`;
+    host.appendChild(box);
+    const cell=$('.c',box);
+    const ch=makeChart(cell, aggData(p));
+    cell.__chart=ch;
+    ch.setSpan(0); ch.resize();
+  }
+}
+
+/* ---------------- 交互 ---------------- */
+function bind(){
+  $$('input[type=checkbox]').forEach(x=>{
+    if(x.id==='replayOn') return;
+    x.onchange=()=>{ mainChart.draw(); };
+  });
+  $$('.toolbar button').forEach(b=>b.onclick=()=>{
+    $$('.toolbar button').forEach(x=>x.classList.remove('on'));
+    b.classList.add('on');
+    mainChart.setSpan(+b.dataset.span);
+  });
+  const cur=$('#cursor'), rp=$('#replayOn');
+  cur.max=M.bar_count-1; cur.value=M.bar_count-1;
+  const apply=()=>{
+    state.cursor=+cur.value;
+    const m=D.main, per=m.per_day;
+    $('#cursorT').textContent = `as-of ${m.dates[Math.floor(state.cursor/per)]} ${m.times[state.cursor]} · #${state.cursor}`;
+    if(state.replay){ mainChart.setEnd(state.cursor); mainChart.draw(); }
+  };
+  cur.oninput=apply;
+  rp.onchange=()=>{
+    state.replay=rp.checked; cur.disabled=!rp.checked;
+    if(state.replay && +cur.value>=M.bar_count-1) cur.value=Math.round(M.bar_count*0.9);
+    apply(); mainChart.draw();
+  };
+  apply();
+  $('#secWrap').addEventListener('toggle',()=>{
+    if($('#secWrap').open) setTimeout(()=>$$('#secondary .c').forEach(c=>{
+      if(c.__chart) c.__chart.resize();
+    }), 30);
+  });
+}
+
+renderHead();
+renderRecon();
+renderHealth();
+renderUnrepaired();
+renderLegend();
+renderFoot();
+buildAll();
+bind();
+window.__proto = {D, state, get main(){return mainChart;}};
+</script>
+</body>
+</html>
