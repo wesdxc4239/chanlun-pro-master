@@ -1,0 +1,1958 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>缠论计算逻辑复核报告（只读）</title>
+<style>
+:root { --fg:#1f2328; --muted:#59636e; --line:#d0d7de; --bg:#ffffff; --code:#f6f8fa; --accent:#0969da; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--fg);
+  font: 15px/1.7 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "Microsoft YaHei", sans-serif; }
+main { max-width: 1180px; margin: 0 auto; padding: 40px 28px 80px; }
+h1 { font-size: 30px; border-bottom: 2px solid var(--line); padding-bottom: 12px; }
+h2 { font-size: 23px; margin-top: 42px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+h3 { font-size: 18px; margin-top: 28px; }
+h4 { font-size: 16px; margin-top: 22px; }
+p, li { color: var(--fg); }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { background: var(--code); padding: 2px 5px; border-radius: 5px; font-size: 0.9em;
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Consolas, monospace; }
+pre { background: var(--code); border: 1px solid var(--line); border-radius: 8px;
+  padding: 14px 16px; overflow-x: auto; line-height: 1.5; }
+pre code { background: none; padding: 0; }
+table { border-collapse: collapse; width: 100%; margin: 16px 0 24px; font-size: 14px; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 8px 10px; vertical-align: top; text-align: left; }
+th { background: #f6f8fa; white-space: nowrap; }
+tr:nth-child(even) td { background: #fbfcfd; }
+blockquote { margin: 16px 0; padding: 10px 16px; border-left: 4px solid var(--accent);
+  background: #f6f8fa; color: var(--muted); }
+hr { border: 0; border-top: 1px solid var(--line); margin: 36px 0; }
+.toc { background:#f6f8fa; border:1px solid var(--line); border-radius:8px; padding:16px 20px; margin: 24px 0 32px; }
+.toc ul { margin: 6px 0; padding-left: 22px; }
+.toc > ul { padding-left: 18px; }
+@media (max-width: 720px) { main { padding: 22px 14px 60px; } h1 { font-size: 24px; } }
+</style>
+</head>
+<body>
+<main>
+<h1 id="_1">缠论计算逻辑复核报告（只读）</h1>
+<ul>
+<li>复核对象：<code>chanstruct</code> @ <code>89ce96d</code>（<code>89ce96df4529a8788622b8841feef9e80006e07f</code>），克隆自 <code>https://gitcode.com/amon4239/chanstruct.git</code></li>
+<li>复核日期：2026-12-18</li>
+<li>复核方式：只读 clone、代码阅读、本地实跑；未修改 <code>src/</code>、<code>tests/</code>、<code>_work/</code> 中任何被跟踪文件（<code>git status --porcelain</code> 为空）</li>
+<li>运行环境：Python 3.13.5；pytest 9.1.1；PyYAML 6.0.3（临时 venv）</li>
+<li>数据：<code>_work/sh000001_1m.csv</code>，16320 根、68 个交易日、2025-09-01 09:31 ~ 2025-12-11 15:00</li>
+<li>版本边界：<code>b35f4cc</code> 不在本次克隆中（<code>git cat-file -t b35f4cc</code> 失败）。按任务说明，<code>src</code> 在 <code>b35f4cc</code> 零改动，因此本报告以 <code>89ce96d</code> 的 <code>src</code> 为准；A2 只改 <code>_work</code> 标注、证据底座只加 tests，这两部分不在本报告的“计算逻辑”范围内。</li>
+<li>文档边界：v2.0 已由用户上传（<code>缠论Agent_口径与计算说明_v2.0.md</code>），本报告第 5 节按该文件逐条对照；仓库内 <code>docs/</code> 另有 <code>handover_20261215.md</code>、<code>MANIFEST.md</code>、<code>superpowers/specs/2026-11-29-chanbei-v7-design.md</code>，作为交接材料而非 v2 替代。</li>
+</ul>
+<hr />
+<h2 id="0">0. 结论摘要</h2>
+<h3 id="01">0.1 结论</h3>
+<ol>
+<li><strong>结构层 1m 基线可复现，但必须区分“含末段 tentative”和“引擎已产出对象”两套计数。</strong> <code>_work/make_struct_report.py</code> 输出 <code>1466 / 155 / 17 / 2 / 26 / 15 / 18</code>；<code>_work/struct_metrics.py</code> 的笔/线段是 <code>1465 / 154</code>，走势段仍是 <code>17</code>（16 确认 + 1 tentative），<code>level_chain</code> 的高一级只返回 <code>1</code>。两套数字都真实，混用会得出错误结论。</li>
+<li><strong><code>pytest 89 passed</code> 是真的，但它不覆盖 1m 基线与 D1/D2。</strong> 结构测试主要用日线 <code>sh999999_2015.csv</code>、<code>sh999999_full.csv</code>、<code>sz399001_full.csv</code> 和合成数据；没有任何测试断言 1m 的 <code>1466/155/17/2/26/15/18</code>，也没有测试断言“线段 9 处断点、7 处同向”。所以 89 passed 与 D1/D2 同时成立并不矛盾。</li>
+<li><strong>“背驰层”不是一个实现，而是三套并列实现。</strong> 生产引擎用 <a href="file:///workspace/chanstruct/src/chanstruct/divergence.py">divergence.py</a>（线段级、加权平均分、阈值 1.0）；<code>src/chanbei</code> 是 v8 独立内核（G1 中枢对、<code>R=0.5625*r_amp+0.4375*r_slope</code>、<code>R&lt;0.95</code>）；<code>divergence_v9.py</code> 是 v9 单链（SL2/SL3、<code>r_amp&lt;=0.9 且 r_slope&lt;=0.9</code>）。三者的判定单位、比较对象、公式、阈值都不同，不能互相替代。</li>
+<li><strong>v9 的“级别账本”只存在于 v9 自己的适配器里。</strong> <code>divergence_v9.assert_level_contract</code> 在真实数据上通过（笔 level 全 null、30 个线段中枢 level=零件+1、26 个走势 level=最高中枢级别）；但生产结构层 <code>Pivot.level</code> 直接取 <code>win[0].level</code>，即线段的 <code>"1m"</code>，没有 +1；<code>Rung.level</code> 固定 <code>"第1级"</code>。生产结构层没有数值级别账本。</li>
+<li><strong>交接文档声称的 <code>position_bar / verdict_bar / UNDECIDABLE / 小转大 / LINE_ONLY</code> 在 <code>src</code> 中没有实现。</strong> v9 只有 <code>end_bar</code>、<code>confirm_bar</code>、字符串 <code>invalidation</code>，没有 <code>lag</code> 断言；v8 只有 <code>force_bar</code>、<code>confirm_bar</code>、<code>falsify</code> 字符串；生产层只有 <code>bar_index</code>、<code>confirmed_at</code>，没有 <code>invalidation</code> 字段。</li>
+<li><strong>v9 的 <code>confirm_bar</code> 可以早于背驰段起点。</strong> 按仓库内 v9 路径重算，走势段级（SL3）产生 1 条 <code>CONFIRMED</code> 盘整背驰，<code>confirm_bar=13671</code>，而背驰段是 <code>14311..16231</code>，按 <code>verdict - position</code> 口径是负时延。这不是推测，是当前代码的实际输出；代码没有断言拦截。</li>
+<li><strong>D6 的 <code>30/3</code> 复现成功，D7 的 <code>122/15</code> 复现成功，D9 的 <code>24</code> 无法复现，D3 的“L3 无确认点”需要区分“点”的含义。</strong> 按当前 v9 路径，走势段级（SL3）产生 1 条 <code>CONFIRMED</code> 盘整背驰（动作=震荡买点，不是一买）；若 D3 的“点”指一类点，则 D3 未被推翻；若指任何确认背驰点，则与输出矛盾。具体见第 4 节。</li>
+<li><strong>T1 尚未达成。</strong> v8 自带结构是 <code>笔 1268 / G2 中枢 209 / G1 中枢 28</code>，与 <code>chanstruct</code> 的 <code>笔 1465（快照 1466）/ 线段中枢 26 / 走势段 17</code> 完全不同；v8 的笔算法（<code>MIN_MI_GAP=4</code>、合并K线间距）也不是 <code>chanstruct</code> 的新笔口径（原始K线 ≥5）。</li>
+<li><strong>生产层的三类点没有进入信号流。</strong> 最终快照有 25 个中枢带 <code>third_point</code>，但 <code>buy3/sell3</code> 信号为 0；原因是 <code>PivotBuilder._link_previous</code> 在后续 feed 才把前一个中枢改成 <code>newborn</code>，而 <code>ChanEngine._on_segment</code> 只在当次 <code>feed</code> 返回的 <code>changed</code> 列表里检查 <code>state=="newborn"</code>。</li>
+<li><strong>按用户上传的 v2.0 逐条对照，重点条款没有一条是完全一致。</strong> §5.4 进入段奇偶律、§7.8 十门判定树、§8 三态/七结局/结算字段、§9.5 三票稳健性均未实现；§3.7 假段/断点处理与 §3.4/§4.3 的端点/前瞻规则存在直接冲突或部分不一致；生产层“相邻中枢区间重叠=扩展/级别升级”与 v2 §4.4/§5.6“接壤不是扩展、升级看 span≥9”不一致。逐条结果见第 5 节。</li>
+</ol>
+<h3 id="02">0.2 关键证据（命令与输出）</h3>
+<pre><code class="language-bash">cd /workspace/chanstruct
+python -m pytest tests -q
+# 89 passed in 25.83s
+
+python _work/struct_metrics.py
+# counts {'笔': 1465, '线段': 154, '走势段': 17, '线段中枢': 26}
+# level_chain counts: 3K 1465, 笔 1465, 笔类中枢 1268, 线段 154,
+#   线段级中枢 122, 走势段 17, 走势段中枢 15, 高一级走势段 1
+# seg continuity {'断点': 9, '同向相邻': 7}
+# rung len min 143 / max 4768 / 倍差 33.34
+
+python _work/make_struct_report.py
+# stats {'bis': 1466, 'segs': 155, 'rungs': 17, 'uppers': 2,
+#        'seg_centers': 26, 'rung_centers': 15, 'lead_segs': 18,
+#        'seg_confirmed': 154, 'rung_confirmed': 16,
+#        'seg_breaks': 9, 'seg_same': 7}
+# checks fail ['S1', 'S2', 'S11']（其余 S3–S10 通过）
+</code></pre>
+<pre><code class="language-text">v9（线段零件）: parts 155, centers 30, trends 26, divs 6
+             （TREND 2 / CONSOLIDATION 4；全部 CONFIRMED）
+v9（走势段零件）: parts 17, centers 3, trends 3（全部盘整）, divs 1
+             （SL3 CONSOLIDATION，confirm_bar=13671，back=14311..16231）
+v8（chanbei）: bis 1268, G2 209, G1 28, m1 208, m2 27
+             table1 14106/16320 行；事件 4；买卖点 0；3K hints 190；alerts 5
+生产引擎: signals 45（sell1 20 / buy1 15 / sell2 5 / buy2 5）
+        divergences 74（trend 35 / quasi 27 / consolidation 12）
+        带 third_point 的中枢 25，buy3/sell3 信号 0
+</code></pre>
+<h3 id="03">0.3 剩余风险</h3>
+<ul>
+<li><strong>口径混用风险最高</strong>：生产 <code>PivotBuilder</code> 的 26、<code>level_chain</code> 的 122/15、<code>divergence_v9</code> 的 30/3，三套“中枢数”不是同一计数单位；任何报告把它们并列比较都会误判。</li>
+<li><strong>89 passed 不能当作结构层无缺陷的证明</strong>：D1/D2 是 1m 样本上的实际输出，测试没有覆盖。</li>
+<li><strong>v9 的 SL3 负时延是前视风险</strong>：如果下游直接拿 <code>confirm_bar</code> 当“可判时点”，会出现“在背驰段开始之前就确认背驰”的点。</li>
+<li><strong>v8 的覆盖缺口</strong>：table1 只有 14106/16320 行，2214 根 K 线没有逐根行；与“每根每个在用级别至少一行”的文档口径不一致。</li>
+<li><strong>MACD 角色不一致</strong>：交接文档与 v2 §7.8 都要求柱高/黄白线参与判定，代码没有 DIF/DEA 门；三套实现还用了三种面积定义。</li>
+<li><strong>D9 的 24 无法复现</strong>：如果基线文档继续引用 24，会和当前代码的任何计数路径冲突。</li>
+<li><strong>A0 已裁定，但项目口径清单陈旧</strong>：团队知识库记录“A0 已定：切（现状）”；项目口径清单仍写“A0 待裁定”，这是文档同步问题，不是待决事项。</li>
+<li><strong>v2 对照显示核心链路未落地</strong>：v2 §5.4 奇偶律、§7.8 十门、§8 七结局/结算字段、§9.5 三票均未在 <code>src</code> 中实现；不能把“v2 有定义”当成“代码已实现”。</li>
+</ul>
+<h3 id="04">0.4 需要人类决定的事</h3>
+<blockquote>
+<p>A0 已于团队知识库裁定为“切（现状）”，不在下表；v2.0 已由用户提供，也不再作为待决项。项目口径清单仍写“A0 待裁定”，属于文档陈旧，需同步而不是重新裁决。</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>编号</th>
+<th>事项</th>
+<th>当前代码现状</th>
+<th>需要人类确认</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A1</td>
+<td>中枢口径</td>
+<td><code>PivotBuilder</code> 26；<code>level_chain</code> 122 个线段级窗口 / 15 个走势段窗口；<code>divergence_v9</code> 30 个线段中枢 / 3 个走势段中枢</td>
+<td>以哪套为生产口径；若选 <code>level_chain</code>，需确认 122/15 是“窗口数”而非“互不共用的中枢数”</td>
+</tr>
+<tr>
+<td>A2</td>
+<td>D1/D2 结构 FAIL</td>
+<td>报告 S1/S2/S11 fail；pytest 89 passed</td>
+<td>改断言承认定稿口径，还是修 <code>segment.py</code> / 高一级切分；两条路的下游编号都会变</td>
+</tr>
+<tr>
+<td>A3</td>
+<td>判定单位</td>
+<td>生产层是线段终点；v8 是 G1 中枢对的窗口极值；v9 喂线段零件时是线段终点（SL2），喂走势段零件时才是走势段终点（SL3）</td>
+<td>是否统一为走势段终点；统一后“中枢对比较”是否保留为内部证据</td>
+</tr>
+<tr>
+<td>A4</td>
+<td>MACD 与力度 R</td>
+<td>生产层 MACD 面积占权重 0.4；v8 MACD 只做 confirm/downgrade；v9 只算 <code>r_area/macd_half_ok</code>，不参与 <code>weakened</code>；DIF/DEA 门未实现</td>
+<td>MACD 是主判、并列证据还是仅诊断；三种面积定义以哪种为准</td>
+</tr>
+<tr>
+<td>A5</td>
+<td>10% 容差</td>
+<td>v9 <code>tol=0.10</code>；v8 <code>EPS=0.05</code>、<code>R&lt;0.95</code>；生产层 <code>divergence_threshold=1.0</code></td>
+<td>容差是全局、分级，还是只用于 v9；是否允许同一系统内三套阈值并存</td>
+</tr>
+<tr>
+<td>A6</td>
+<td>比较对象规则</td>
+<td>生产层按“前一中枢离开段 / 进入段 / 最近同向段”；v8 按 A/C + 中枢内同向段 + 区间套 AND；v9 按前一同向中枢离开段 / 进入段 / 最近同向段</td>
+<td>以哪套比较对象为准；趋势前提是否必须先过 GG/DD 四支</td>
+</tr>
+<tr>
+<td>A7</td>
+<td>0 中枢走势段 LINE_ONLY</td>
+<td><code>tag_rung_levels</code> 对段内无中枢的走势段把 level 置 None、给 reason；没有 <code>LINE_ONLY</code> 输出，也没有生产路径</td>
+<td>是否新增 LINE_ONLY 标签；无中枢走势段是否参与背驰比较</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="1">1. 数据与坐标</h2>
+<h3 id="11">1.1 数据事实</h3>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>实测值</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>K 线根数</td>
+<td>16320</td>
+<td><code>len(CsvBarFeed(...))</code></td>
+</tr>
+<tr>
+<td>交易日</td>
+<td>68</td>
+<td><code>{b.dt.date()}</code></td>
+</tr>
+<tr>
+<td>日期范围</td>
+<td>2025-09-01 09:31:00 ~ 2025-12-11 15:00:00</td>
+<td>首末 Bar</td>
+</tr>
+<tr>
+<td>每日根数</td>
+<td>240（全部 68 天一致）</td>
+<td>按日计数</td>
+</tr>
+<tr>
+<td>日内时间</td>
+<td>09:31 ~ 11:30、13:01 ~ 15:00</td>
+<td>原始 CSV</td>
+</tr>
+<tr>
+<td>缺失工作日</td>
+<td>6 天：2025-10-01/02/03/06/07/08（国庆休市）</td>
+<td>工作日集合减交易日集合</td>
+</tr>
+<tr>
+<td>重复时间戳</td>
+<td>0</td>
+<td>16320 个 dt 去重后仍 16320</td>
+</tr>
+<tr>
+<td>时间单调</td>
+<td>是</td>
+<td>相邻 dt 非降</td>
+</tr>
+<tr>
+<td>合并K线数</td>
+<td>13217</td>
+<td><code>eng.inclusion.merged</code></td>
+</tr>
+</tbody>
+</table>
+<p>结论：当前 CSV 是完整的 1 分钟网格，没有缺分钟；<code>bar.index</code> 是 <strong>CSV 行序计数器</strong>（0..16319），不是日历推导出来的。代码里没有“日期回填/补行”逻辑：如果未来 CSV 缺行，<code>bar.index</code> 仍连续，但 <code>dt</code> 会跳空，引擎不会报错也不会补齐。相关代码：<a href="file:///workspace/chanstruct/src/chanstruct/feed.py#L34-L56">feed.py</a>、<a href="file:///workspace/chanstruct/src/chanstruct/engine.py#L46-L64">engine.py</a>。</p>
+<h3 id="12-bar">1.2 bar 索引与时间字段</h3>
+<table>
+<thead>
+<tr>
+<th>字段</th>
+<th>含义</th>
+<th>代码位置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Bar.index</code></td>
+<td>原始 K 线在本次 rebuild 中的行序，从 0 开始；由 <code>ChanEngine.update</code> 赋值</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/engine.py#L47-L48">engine.py L47-48</a></td>
+</tr>
+<tr>
+<td><code>MergedBar.index</code></td>
+<td>合并序列下标</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/types.py#L49-L89">types.py L49-89</a></td>
+</tr>
+<tr>
+<td><code>MergedBar.dt</code></td>
+<td>合并组<strong>最后一根原始 K 线</strong>的 dt（<code>merge_into</code> 里 <code>target.dt = bar.dt</code>）</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/inclusion.py#L64-L75">inclusion.py L64-75</a></td>
+</tr>
+<tr>
+<td><code>MergedBar.src_start/src_end</code></td>
+<td>合并组覆盖的原始 K 线首/末下标</td>
+<td>同上</td>
+</tr>
+<tr>
+<td><code>MergedBar.high_src/low_src</code></td>
+<td>真正贡献 high/low 的原始 K 线下标</td>
+<td>同上</td>
+</tr>
+<tr>
+<td><code>Endpoint.m_idx</code></td>
+<td>分型中心所在合并K线下标</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/types.py#L92-L119">types.py L92-119</a></td>
+</tr>
+<tr>
+<td><code>Endpoint.src_idx</code></td>
+<td>分型中心合并K线的 <code>src_end</code>，即该合并组最后一根原始K线</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/fractal.py#L18-L51">fractal.py L18-51</a></td>
+</tr>
+<tr>
+<td><code>Endpoint.dt</code></td>
+<td>分型中心合并K线的 dt，也就是 <code>src_idx</code> 那根原始K线的 dt</td>
+<td>同上</td>
+</tr>
+<tr>
+<td><code>Endpoint.extreme_src</code></td>
+<td>真正取到极值的原始 K 线下标（<code>high_src</code> / <code>low_src</code>）</td>
+<td>同上</td>
+</tr>
+<tr>
+<td><code>Endpoint.extreme_dt</code></td>
+<td><code>extreme_src</code> 那根原始 K 线的 dt</td>
+<td>同上</td>
+</tr>
+</tbody>
+</table>
+<p>关键点：<strong><code>dt</code> 与 <code>extreme_dt</code> 不是同一个来源。</strong> <code>dt</code> 是“合并组最后一根”，<code>extreme_dt</code> 是“真正极值那一根”。<code>src_idx</code> 与 <code>dt</code> 同源，<code>extreme_src</code> 与 <code>extreme_dt</code> 同源；<code>src_idx</code> 和 <code>extreme_src</code> 可以不同。</p>
+<h3 id="13-bar">1.3 端点时间与 bar 下标是否同源</h3>
+<p><strong>不同源。</strong> 当前结构对象同时保留两套坐标：</p>
+<ul>
+<li>报告/表格常用：<code>extreme_src</code> 作 bar 下标，<code>dt</code> 作时间；</li>
+<li>真正极值坐标：<code>extreme_src</code> 作 bar 下标，<code>extreme_dt</code> 作时间。</li>
+</ul>
+<p><code>_work/make_struct_report.py</code> 的 <code>part()</code> 正是“混用”：</p>
+<pre><code class="language-python"># make_struct_report.py L41-44
+return {&quot;sb&quot;: int(sb), &quot;eb&quot;: int(eb),
+        &quot;sp&quot;: float(ep[&quot;start&quot;][&quot;price&quot;]), &quot;ep&quot;: float(ep[&quot;end&quot;][&quot;price&quot;]),
+        &quot;st&quot;: dt(ep[&quot;start&quot;][&quot;dt&quot;]), &quot;et&quot;: dt(ep[&quot;end&quot;][&quot;dt&quot;])}
+</code></pre>
+<p>它用 <code>extreme_src</code> 作 <code>sb/eb</code>，却用 <code>dt</code> 作 <code>st/et</code>。因此图上的时间可能比 bar 下标对应的极值时间晚。</p>
+<h3 id="14">1.4 已知错位（实测）</h3>
+<table>
+<thead>
+<tr>
+<th>层</th>
+<th style="text-align: right;">端点总数</th>
+<th style="text-align: right;"><code>dt != extreme_dt</code> 的次数</th>
+<th style="text-align: right;">最大偏移</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>笔</td>
+<td style="text-align: right;">2930（1465 × 2）</td>
+<td style="text-align: right;">561</td>
+<td style="text-align: right;">4 分钟</td>
+</tr>
+<tr>
+<td>线段</td>
+<td style="text-align: right;">308（154 × 2）</td>
+<td style="text-align: right;">63</td>
+<td style="text-align: right;">2 分钟</td>
+</tr>
+<tr>
+<td>走势段</td>
+<td style="text-align: right;">34（17 × 2）</td>
+<td style="text-align: right;">13</td>
+<td style="text-align: right;">1 分钟</td>
+</tr>
+</tbody>
+</table>
+<p>具体例子（走势段 #1 起点）：</p>
+<table>
+<thead>
+<tr>
+<th>字段</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>m_idx</code></td>
+<td>1797</td>
+</tr>
+<tr>
+<td><code>src_idx</code></td>
+<td>2219</td>
+</tr>
+<tr>
+<td><code>extreme_src</code></td>
+<td>2218</td>
+</tr>
+<tr>
+<td><code>dt</code></td>
+<td>2025-09-12 10:30</td>
+</tr>
+<tr>
+<td><code>extreme_dt</code></td>
+<td>2025-09-12 10:29</td>
+</tr>
+<tr>
+<td><code>price</code></td>
+<td>3892.739990234375</td>
+</tr>
+</tbody>
+</table>
+<p>原始 K 线 2218 = 10:29，最高价 3892.739990234375；2219 = 10:30，最高价 3892.590087890625。<code>MANIFEST.md</code> 记的是 <code>10:29</code>（极值时间），而 <code>make_struct_report.py</code> 生成的卡片会显示 <code>10:30</code>（合并组末根时间）。两者差 1 分钟。</p>
+<p><strong>影响</strong>：如果下游用 <code>(extreme_src, dt)</code> 组合做回放或对账，时间与 bar 下标不是同一根；如果只用 <code>extreme_src</code> 或只用 <code>extreme_dt</code>，则同源。当前报告层是混用，必须在验收时明确以哪套为准。</p>
+<hr />
+<h2 id="2">2. 逐层计算逻辑</h2>
+<h3 id="20">2.0 调用链</h3>
+<pre><code class="language-text">CSV
+ └─ CsvBarFeed                      feed.py
+    └─ ChanEngine.update            engine.py
+       ├─ Macd.update               macd.py（只用原始 Bar）
+       ├─ InclusionProcessor.feed    inclusion.py
+       │  └─ FractalDetector.check   fractal.py
+       │     └─ BiBuilder.feed       bi.py
+       │        └─ SegmentBuilder.feed  segment.py
+       │           ├─ PivotBuilder.feed  pivot.py
+       │           ├─ Trend.decompose    trend.py
+       │           ├─ DivergenceDetector.detect  divergence.py
+       │           └─ SignalBuilder.on_segment  signals.py
+       └─ snapshot()                 engine.py / snapshot.py
+          └─ RungBuilder.rebuild     rungs.py
+level_chain.build_level_chain        level_chain.py（只读审计，不在主链）
+</code></pre>
+<h3 id="21-mergedbar">2.1 包含处理（MergedBar）</h3>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>输入</td>
+<td><code>Bar</code> 序列（dt/OHLCV/index）</td>
+</tr>
+<tr>
+<td>输出</td>
+<td><code>MergedBar</code> 序列（只保留 high/low、src_start/src_end、high_src/low_src、dt、sealed_at、group_size）</td>
+</tr>
+<tr>
+<td>包含判据</td>
+<td>两根 K 线价格区间互相完全覆盖之一：<code>(a_high&gt;=b_high and a_low&lt;=b_low) or (b_high&gt;=a_high and b_low&lt;=a_low)</code></td>
+</tr>
+<tr>
+<td>方向</td>
+<td>用 k1（前一根合并K线）与 k2 高点比较；k1 不存在时用 <code>first_bar_direction='up'</code>；高点相同退化为低点比较</td>
+</tr>
+<tr>
+<td>合并</td>
+<td>向上：high 取高、low 取高；向下：high 取低、low 取低；只合并 high/low，不合并开收/量/MACD</td>
+</tr>
+<tr>
+<td>封存</td>
+<td>出现第一根不包含的下一根时，上一根 <code>sealed_at = 下一根.index</code></td>
+</tr>
+<tr>
+<td>代码</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/inclusion.py#L21-L23">inclusion.py L21-23</a>、<a href="file:///workspace/chanstruct/src/chanstruct/inclusion.py#L37-L61">L37-61</a>、<a href="file:///workspace/chanstruct/src/chanstruct/inclusion.py#L64-L75">L64-75</a>、<a href="file:///workspace/chanstruct/src/chanstruct/inclusion.py#L94-L128">L94-128</a></td>
+</tr>
+</tbody>
+</table>
+<p>实跑：16320 根原始 K 线 → 13217 根合并 K 线。</p>
+<h3 id="22-fractal">2.2 分型（Fractal）</h3>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>输入</td>
+<td>合并K线序列</td>
+</tr>
+<tr>
+<td>输出</td>
+<td><code>Fractal</code>（kind、m_idx、dt、src_idx、src_start、price、extreme_src、extreme_dt、born_at、confirmed_at、tentative）</td>
+</tr>
+<tr>
+<td>顶分型</td>
+<td>中间合并K线 high 最高<strong>且</strong> low 最高</td>
+</tr>
+<tr>
+<td>底分型</td>
+<td>中间合并K线 low 最低<strong>且</strong> high 最低</td>
+</tr>
+<tr>
+<td>确认</td>
+<td><code>confirmed_at = 右邻合并K线.sealed_at</code>；右邻未封存则 <code>tentative=True</code></td>
+</tr>
+<tr>
+<td>born_at</td>
+<td><code>right.src_end</code>（右邻合并组最后一根原始K线）</td>
+</tr>
+<tr>
+<td>同向处理</td>
+<td>后一个同向分型更极端则替换，否则丢弃；反向分型一律受理，是否成笔交给笔层</td>
+</tr>
+<tr>
+<td>代码</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/fractal.py#L18-L51">fractal.py L18-51</a>、<a href="file:///workspace/chanstruct/src/chanstruct/fractal.py#L54-L60">L54-60</a>、<a href="file:///workspace/chanstruct/src/chanstruct/fractal.py#L63-L79">L63-79</a>、<a href="file:///workspace/chanstruct/src/chanstruct/fractal.py#L87-L116">L87-116</a></td>
+</tr>
+</tbody>
+</table>
+<h3 id="23-bi">2.3 笔（Bi）</h3>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>输入</td>
+<td>已确认分型序列</td>
+</tr>
+<tr>
+<td>输出</td>
+<td><code>Bi</code>（direction、start/end Endpoint、merged_span、raw_span、rule、born_at、confirmed_at、tentative、extended、standardized、pending_chain）</td>
+</tr>
+<tr>
+<td>成笔硬条件</td>
+<td>顶底异类；<code>m_idx</code> 递增；中心间隔 <code>b.m_idx - a.m_idx &gt;= bi_min_fx_gap(=2)</code>；顶价严格高于底价；新笔 <code>raw_span = b.src_idx - a.src_idx + 1 &gt;= 5</code>（老笔用合并K线跨度 ≥5）</td>
+</tr>
+<tr>
+<td>同向顺延</td>
+<td>默认 <code>bi_extend_mode='extreme'</code>：只有更极端的同向分型才顺延终点</td>
+</tr>
+<tr>
+<td>链接分型</td>
+<td>起点一侧取“同时满足前一笔和本笔结构”的更极端底/顶；改起点时上一笔终点同步 <code>_relink_prev_end</code></td>
+</tr>
+<tr>
+<td>状态机</td>
+<td><code>(方向, construct/extend)</code> 四态；<code>_ALLOWED</code> 显式限制转移</td>
+</tr>
+<tr>
+<td>代码</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/bi.py#L42-L68">bi.py L42-68</a>、<a href="file:///workspace/chanstruct/src/chanstruct/bi.py#L71-L72">L71-72</a>、<a href="file:///workspace/chanstruct/src/chanstruct/bi.py#L151-L175">L151-175</a>、<a href="file:///workspace/chanstruct/src/chanstruct/bi.py#L178-L225">L178-225</a>、<a href="file:///workspace/chanstruct/src/chanstruct/bi.py#L260-L338">L260-338</a></td>
+</tr>
+</tbody>
+</table>
+<p>公式：</p>
+<pre><code class="language-text">新笔：raw_span = end.src_idx - start.src_idx + 1 &gt;= 5
+老笔：merged_span = end.m_idx - start.m_idx + 1 &gt;= 5
+最小分型中心间隔：end.m_idx - start.m_idx &gt;= 2
+价格：顶 &gt; 底（严格）
+</code></pre>
+<p>实跑：确认笔 1465 根；快照含当前未完成笔 1466 根。</p>
+<h3 id="24-segment">2.4 线段（Segment）</h3>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>输入</td>
+<td>笔序列</td>
+</tr>
+<tr>
+<td>输出</td>
+<td><code>Segment</code>（direction、start/end Endpoint、bi_start/bi_end/bi_count、case、level、gap/gap_closed、born_at、confirmed_at、tentative）</td>
+</tr>
+<tr>
+<td>特征序列</td>
+<td>与线段反向的笔；上涨线段取下跌笔，下跌线段取上涨笔</td>
+</tr>
+<tr>
+<td>分型</td>
+<td>上涨线段找顶分型：<code>middle.high &gt; e1.high</code> 且 <code>middle.high &gt; merged[1].high</code>，且 <code>tail[1:]</code> 中至少一根 low 跌破 <code>e2.low</code>；下跌镜像</td>
+</tr>
+<tr>
+<td>缺口</td>
+<td><code>e2.low &gt; e1.high</code>（上涨）为缺口；缺口未封闭时 <code>case2</code> 需要反向特征序列分型确认</td>
+</tr>
+<tr>
+<td>缺口封闭</td>
+<td>默认 <code>gap_close_rule='e3_low_le_e1_high'</code>：上涨 <code>e3.low &lt;= e1.high</code>；下跌 <code>e3.high &gt;= e1.low</code></td>
+</tr>
+<tr>
+<td>端点</td>
+<td>分型第二特征元素所在笔的终点；不做极值外推</td>
+</tr>
+<tr>
+<td>硬校验</td>
+<td><code>k-s</code> 为偶数、至少 3 笔、端点是段内同向笔终点极值、方向推进；还要求 <code>_next_ok</code>：下一段能成立</td>
+</tr>
+<tr>
+<td>断点根因</td>
+<td><code>_drain</code> 在找不到终点且起始笔是“单笔尖峰”时，<code>cur_start += 1</code>，下一段从 <code>k+2</code> 起算，跳掉一笔</td>
+</tr>
+<tr>
+<td>代码</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/segment.py#L29-L90">segment.py L29-90</a>、<a href="file:///workspace/chanstruct/src/chanstruct/segment.py#L127-L152">L127-152</a>、<a href="file:///workspace/chanstruct/src/chanstruct/segment.py#L200-L256">L200-256</a>、<a href="file:///workspace/chanstruct/src/chanstruct/segment.py#L353-L388">L353-388</a>、<a href="file:///workspace/chanstruct/src/chanstruct/segment.py#L394-L454">L394-454</a>、<a href="file:///workspace/chanstruct/src/chanstruct/segment.py#L486-L514">L486-514</a></td>
+</tr>
+</tbody>
+</table>
+<p>实跑：确认线段 154 条；快照含未完成尾段 155 条；断点 9 处，同向相邻 7 处（D1）。</p>
+<h3 id="25-pivotbuilder">2.5 线段中枢（PivotBuilder）</h3>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>输入</td>
+<td>线段序列 + 原始 Bar（用于真实极值）</td>
+</tr>
+<tr>
+<td>输出</td>
+<td><code>Pivot</code>（direction、zg/zd、gg/dd、seg_start/seg_end、enter_seg/leave_seg、state、level、confirmed_at、tentative、evidence）</td>
+</tr>
+<tr>
+<td>形成</td>
+<td>期初连续 3 根线段：<code>ZG = min(真实高)</code>、<code>ZD = max(真实低)</code>；<code>ZG &gt; ZD</code>；默认要求存在进入段</td>
+</tr>
+<tr>
+<td>真实极值</td>
+<td><code>_ext</code> 扫描线段覆盖的原始 K 线区间取 high/low，而不是只看线段端点</td>
+</tr>
+<tr>
+<td>延伸</td>
+<td>后续线段与 <code>[ZD, ZG]</code> 有重叠（<code>not (hi &lt; ZD or lo &gt; ZG)</code>）→ 吸收，<code>seg_end</code> 前进，只扩 <code>gg/dd</code>，<strong>不重算 ZG/ZD</strong></td>
+</tr>
+<tr>
+<td>封口</td>
+<td>线段完全在区间外：向上 <code>lo &gt; ZG</code> → <code>buy3</code>；向下 <code>hi &lt; ZD</code> → <code>sell3</code>；中枢结束于前一段终点，<code>leave_seg=该段</code></td>
+</tr>
+<tr>
+<td>下一个中枢</td>
+<td>从构成三类点的那一段开始重新按三根重叠构造</td>
+</tr>
+<tr>
+<td>相邻中枢</td>
+<td><code>_link</code>：区间重叠 → <code>expanded</code>（标注“级别升级”），不重叠 → <code>newborn</code></td>
+</tr>
+<tr>
+<td>级别</td>
+<td><code>level = win[0].level</code>，即线段的 <code>"1m"</code>；<strong>没有 +1</strong></td>
+</tr>
+<tr>
+<td>代码</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/pivot.py#L54-L79">pivot.py L54-79</a>、<a href="file:///workspace/chanstruct/src/chanstruct/pivot.py#L82-L134">L82-134</a>、<a href="file:///workspace/chanstruct/src/chanstruct/pivot.py#L147-L162">L147-162</a>、<a href="file:///workspace/chanstruct/src/chanstruct/pivot.py#L165-L209">L165-209</a>、<a href="file:///workspace/chanstruct/src/chanstruct/pivot.py#L216-L276">L216-276</a></td>
+</tr>
+</tbody>
+</table>
+<p>公式：</p>
+<pre><code class="language-text">ZG = min(g1, g2, g3)      # g 为线段覆盖区间的真实最高价
+ZD = max(d1, d2, d3)      # d 为线段覆盖区间的真实最低价
+延伸：not (seg_high &lt; ZD or seg_low &gt; ZG)
+封口：seg_low &gt; ZG -&gt; buy3；seg_high &lt; ZD -&gt; sell3
+</code></pre>
+<p>实跑：26 个中枢；<code>state</code> 分布 <code>newborn 25 / extending 1</code>；<code>third_point</code> 25 个。注意：<code>_on_close</code> 先把 <code>state</code> 设为 <code>"closed"</code>，随后 <code>_link</code> 又把已封口中枢改成 <code>"newborn"</code>/<code>"expanded"</code>，所以最终快照里没有 <code>"closed"</code> 状态；封口事实在 <code>evidence["close_seg"]</code> / <code>leave_seg</code> 里，不在 <code>state</code> 里。</p>
+<h3 id="26-rungbuilder">2.6 走势段（RungBuilder / 九段切割）</h3>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>输入</td>
+<td>线段序列 + 线段中枢序列</td>
+</tr>
+<tr>
+<td>输出</td>
+<td><code>Rung</code>（idx、direction、start/end Endpoint、seg_start/seg_end、level、pivot、kind、state、cut、tentative）</td>
+</tr>
+<tr>
+<td>首段起点</td>
+<td>口径 0：第一个“走势极值”的线段特征序列分型；该极值必须高于/低于之前全部线段的高/低点；之前的线段只作引导段</td>
+</tr>
+<tr>
+<td>主体切分</td>
+<td>把线段当“笔”喂给 <code>SegmentBuilder(level="seg2")</code>；<code>_segment_ok</code> 只要求端点在推进侧、至少 3 条线段、存在连续三条有重叠区间；不要求 <code>_next_ok</code></td>
+</tr>
+<tr>
+<td>归一化</td>
+<td>每段至少 3 条线段且存在连续三条重叠；不足并入前一段；末段闭合到最后一条线段；同向相邻合并；强制首尾相连、涨跌交替</td>
+</tr>
+<tr>
+<td>九段切</td>
+<td><code>_split_pivots</code> 只找 <code>state != extending</code> 且 <code>_closed_end - seg_start + 1 &gt;= 9</code> 的中枢；要求该中枢与走势段重叠 ≥9 段；切法：锚点=前段终点，找中枢内第一个特征序列分型，然后 3-3 分组，剩余不足 3 并入最后一组</td>
+</tr>
+<tr>
+<td>中枢核心切</td>
+<td><code>_split_by_pivot_core</code> 只在“中枢扩展”语境（自身或相邻中枢 ≥9 段）且核心三条线段严格在段内时，拆成 趋势段/中枢核心段/趋势段</td>
+</tr>
+<tr>
+<td>确认</td>
+<td><code>_cut</code>：切点正好是某中枢的 <code>close_seg</code> 且有 <code>third_point</code> → confirmed；否则 unconfirmed；末段永远 unconfirmed</td>
+</tr>
+<tr>
+<td>代码</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/rungs.py#L44-L90">rungs.py L44-90</a>、<a href="file:///workspace/chanstruct/src/chanstruct/rungs.py#L93-L137">L93-137</a>、<a href="file:///workspace/chanstruct/src/chanstruct/rungs.py#L140-L182">L140-182</a>、<a href="file:///workspace/chanstruct/src/chanstruct/rungs.py#L185-L247">L185-247</a>、<a href="file:///workspace/chanstruct/src/chanstruct/rungs.py#L282-L337">L282-337</a>、<a href="file:///workspace/chanstruct/src/chanstruct/rungs.py#L354-L372">L354-372</a></td>
+</tr>
+</tbody>
+</table>
+<p>实跑：17 条走势段（16 确认 + 1 tentative）；引导段 18 条（线段 #1–#18）；首段从线段 #19（0-based 18）起。rung#15 覆盖线段 102–123（22 段、4768 根），但因为其内部没有“跨度≥9 的已封口 PivotBuilder 中枢”，九段切没有触发，所以它保持 22 段。本样本跨度≥9 的中枢只有 <code>#3(18–26, 9段)</code>、<code>#8(47–59, 13段)</code>、<code>#14(84–92, 9段)</code>、<code>#22(130–140, 11段)</code>，均不与 rung#15 的 102–123 重叠。<strong>A0 已按团队知识库裁定为“切（现状）”；交接文档写“无条件九段中枢切割”，如果“无条件”指“不受配置开关控制”，代码符合（<code>rung_split_nine</code> 已删除）；如果指“只要段内≥9段就切”，代码不符合，因为还要求存在跨度≥9 的已封口 PivotBuilder 中枢并与走势段重叠≥9段。这是 A0 裁定后的实现细节差异，不再是待决事项。</strong></p>
+<h3 id="27">2.7 高一级走势段</h3>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>输入</td>
+<td>17 条第 1 级走势段</td>
+</tr>
+<tr>
+<td>输出</td>
+<td>高一级 <code>Segment</code>（level="L2"）</td>
+</tr>
+<tr>
+<td>构造</td>
+<td><code>_make_upper_bis</code> 把每条走势段映射成 <code>Bi</code>（<code>merged_span=raw_span=seg_count</code>），再喂给 <code>SegmentBuilder(ChanConfig(), "L2")</code></td>
+</tr>
+<tr>
+<td>注意</td>
+<td>这里用的是<strong>默认</strong> <code>ChanConfig()</code>，不是引擎的配置；<code>build_level_chain</code> 返回的 <code>upper</code> 不含 <code>current()</code>，<code>make_struct_report.py</code> 额外加 <code>current()</code>，所以一个是 1 段、一个是 2 段</td>
+</tr>
+<tr>
+<td>代码</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/level_chain.py#L76-L83">level_chain.py L76-83</a>、<a href="file:///workspace/chanstruct/src/chanstruct/level_chain.py#L110-L116">L110-116</a>、<a href="file:///workspace/chanstruct/_work/make_struct_report.py#L97-L115">make_struct_report.py L97-115</a></td>
+</tr>
+</tbody>
+</table>
+<p>实跑：<code>build_level_chain</code> 只返回 1 段确认（bar 2218→3966）；报告加 tentative 后 2 段（3966→8904）。覆盖止于 bar 8904，之后到末条走势段终点 16231（样本末 16319）没有高一级切分（D2）。</p>
+<h3 id="28-level_chain">2.8 level_chain（级别链审计）</h3>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>输入</td>
+<td>merged、bis、segments、rungs</td>
+</tr>
+<tr>
+<td>输出</td>
+<td><code>upper</code>、<code>levels</code>、<code>ranks</code>、<code>counts</code>、<code>k3</code>、<code>invariants</code></td>
+</tr>
+<tr>
+<td>3K</td>
+<td>每笔内部首个连续 3 根合并K线窗口；无 3K 窗口直接抛 <code>LevelChainError</code></td>
+</tr>
+<tr>
+<td>笔类中枢</td>
+<td><code>_strict_triples(bis, "high", "low", ...)</code>：<strong>每一个滑动三连</strong>，不是互不共用的中枢</td>
+</tr>
+<tr>
+<td>线段级中枢</td>
+<td><code>_strict_triples(segments, ...)</code>：同样是滑动三连</td>
+</tr>
+<tr>
+<td>走势段中枢</td>
+<td><code>_rung_triples(rungs)</code>：滑动三连，只返回 dict 计数，没有中枢对象</td>
+</tr>
+<tr>
+<td>不变量</td>
+<td>每笔有 3K；每线段至少含一个笔类中枢；每走势段至少含一个线段级中枢；级别标签严格 3K&lt;笔&lt;线段&lt;走势段&lt;高一级</td>
+</tr>
+<tr>
+<td>代码</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/level_chain.py#L23-L33">level_chain.py L23-33</a>、<a href="file:///workspace/chanstruct/src/chanstruct/level_chain.py#L36-L55">L36-55</a>、<a href="file:///workspace/chanstruct/src/chanstruct/level_chain.py#L66-L73">L66-73</a>、<a href="file:///workspace/chanstruct/src/chanstruct/level_chain.py#L86-L148">L86-148</a></td>
+</tr>
+</tbody>
+</table>
+<p>实跑：<code>3K 1465 / 笔 1465 / 笔类中枢 1268 / 线段 154 / 线段级中枢 122 / 走势段 17 / 走势段中枢 15 / 高一级 1</code>。这里的 1268、122、15 都是 <strong>滑动窗口数</strong>，不是 <code>PivotBuilder</code> 那种“同一线段不被两个中枢共用”的中枢数。这是 A1 的核心歧义。</p>
+<h3 id="29">2.9 结构层的级别标签（关键现状）</h3>
+<table>
+<thead>
+<tr>
+<th>对象</th>
+<th>代码赋的 level</th>
+<th>是否满足“中枢=零件+1”</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Segment</code></td>
+<td>默认 <code>"1m"</code>；高一级由 <code>SegmentBuilder(..., "L2")</code> 赋 <code>"L2"</code></td>
+<td>无“+1”语义</td>
+</tr>
+<tr>
+<td><code>Bi</code></td>
+<td>没有 <code>level</code> 字段（<code>getattr(b, "level", "MISSING")</code> 全为 <code>MISSING</code>）</td>
+<td>可视为 null，但不是显式字段</td>
+</tr>
+<tr>
+<td><code>Pivot</code></td>
+<td><code>win[0].level</code>，即 <code>"1m"</code></td>
+<td><strong>不满足</strong>；没有 +1</td>
+</tr>
+<tr>
+<td><code>Rung</code></td>
+<td>固定 <code>"第1级"</code></td>
+<td>不参与数值账本</td>
+</tr>
+<tr>
+<td><code>Trend</code></td>
+<td><code>cfg.level</code>（<code>"1m"</code>）</td>
+<td>不满足“走势=最高中枢级别”</td>
+</tr>
+<tr>
+<td><code>divergence_v9.PartV9</code></td>
+<td>线段零件 SL1、走势段零件 SL2、高一级 SL3；笔 Part level=None</td>
+<td>满足</td>
+</tr>
+<tr>
+<td><code>divergence_v9.CenterV9</code></td>
+<td><code>win[0].tier + 1</code></td>
+<td>满足</td>
+</tr>
+<tr>
+<td><code>divergence_v9.TrendV9</code></td>
+<td><code>max(c.level_num)</code></td>
+<td>满足</td>
+</tr>
+</tbody>
+</table>
+<p>结论：<strong>“级别是账本”目前只在 <code>divergence_v9</code> 的适配器里成立；生产结构层仍是文本标签。</strong> 这也是 <code>divergence_v9</code> 必须自建 30 个中枢、而不能直接吃 <code>PivotBuilder</code> 26 个中枢的原因之一。</p>
+<hr />
+<h2 id="3">3. 背驰层</h2>
+<h3 id="30">3.0 三套实现的边界</h3>
+<table>
+<thead>
+<tr>
+<th>实现</th>
+<th>入口</th>
+<th>判定单位</th>
+<th>结构来源</th>
+<th>生产使用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>生产 <code>chanstruct.divergence</code></td>
+<td><code>ChanEngine._on_segment</code> → <code>DivergenceDetector.detect(seg_idx)</code></td>
+<td>线段终点</td>
+<td><code>PivotBuilder</code> + <code>SegmentBuilder</code></td>
+<td>是；驱动 <code>signals.py</code></td>
+</tr>
+<tr>
+<td>v8 <code>chanbei</code></td>
+<td><code>Monitor.run()</code></td>
+<td>G1 中枢对的逐根窗口，事件在首个 WEAKENING</td>
+<td>v8 自建 <code>structure.py</code> + <code>chain.py</code></td>
+<td>独立 CLI；不在 <code>ChanEngine</code> 主链</td>
+</tr>
+<tr>
+<td>v9 <code>chanstruct.divergence_v9</code></td>
+<td><code>build_centers</code> / <code>build_trends</code> / <code>detect_divergences</code></td>
+<td>喂线段零件时是线段终点（SL2）；喂走势段零件时是走势段终点（SL3）</td>
+<td>v9 自建 <code>build_centers</code>（D5）</td>
+<td>当前无生产入口；报告/实验路径</td>
+</tr>
+</tbody>
+</table>
+<h3 id="31">3.1 判定单位</h3>
+<ul>
+<li><strong>生产层</strong>：<code>ChanEngine._on_segment(seg)</code> 每产出一条线段就调用 <code>divergence_detect(seg.idx)</code>；信号 <code>Signal.bar_index = seg.end.extreme_src</code>。所以判定单位是<strong>线段终点</strong>，不是走势段终点。代码：<a href="file:///workspace/chanstruct/src/chanstruct/engine.py#L66-L89">engine.py L66-89</a>、<a href="file:///workspace/chanstruct/src/chanstruct/signals.py#L39-L49">signals.py L39-49</a>。</li>
+<li><strong>v8</strong>：每个 G1 中枢对 <code>(g1[k], g1[k+1])</code> 从 <code>lo</code> 到 <code>window_hi</code> 逐根产行；<code>leg</code> 的终点是窗口内趋势极值 <code>best_t</code>，事件在首个 <code>WEAKENING</code> 产生。判定单位是<strong>窗口极值</strong>，不是必须先走完的走势段。代码：<a href="file:///workspace/chanstruct/src/chanbei/monitor.py#L121-L429">monitor.py L121-429</a>、<a href="file:///workspace/chanstruct/src/chanbei/monitor.py#L41-L49">c_endpoint L41-49</a>。</li>
+<li><strong>v9</strong>：<code>detect_divergences</code> 的 <code>back_seg = parts[c.leave_seg]</code>。如果 <code>parts</code> 来自 <code>parts_from_segments</code>，<code>back_seg</code> 是线段，级别 SL2；如果来自 <code>parts_from_rungs</code>，<code>back_seg</code> 是走势段，级别 SL3。<strong>“判定单位=走势段终点”只在走势段零件路径成立；当前 6 条 SL2 背驰是线段终点。</strong> 代码：<a href="file:///workspace/chanstruct/src/chanstruct/divergence_v9.py#L243-L282">divergence_v9.py L243-282</a>、<a href="file:///workspace/chanstruct/src/chanstruct/divergence_v9.py#L723-L797">L723-797</a>。</li>
+</ul>
+<h3 id="32">3.2 比较对象</h3>
+<table>
+<thead>
+<tr>
+<th>实现</th>
+<th>趋势背驰</th>
+<th>盘整背驰</th>
+<th>其他</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>生产</td>
+<td>前一<strong>同向</strong>中枢的离开段：<code>p_prev2.seg_end + 1</code></td>
+<td>前一中枢的进入段 <code>p_prev.enter_seg</code></td>
+<td>往前找最近同向线段 → <code>quasi</code></td>
+</tr>
+<tr>
+<td>v8</td>
+<td>A=进入段（前中枢离开段起点→最后中枢起点），C=最后中枢终结段起点→当前极值；趋势硬前提：A/B 同级别、≥2 中枢、b&lt;=c、对 B 有三类点、GG/DD 无重叠</td>
+<td>C vs 进入段 A；并检查 C vs 中枢内最后一个同向段（<code>R_center_seg &gt; 1</code> 才不是中枢震荡）</td>
+<td>区间套 <code>nest_g2</code>：内部 tail vs base、父 C vs 前同向 m1、父 C vs A，三者 AND；缺失记原因码</td>
+</tr>
+<tr>
+<td>v9</td>
+<td>前一同向中枢的离开段 <code>t.centers[-2].leave_seg</code></td>
+<td>进入段或中枢内最近同向段 <code>_same_dir_ref</code></td>
+<td>区间套 <code>nest_divergence</code>：逐级降 tier，子段必须包含在父段内、同向、内部最后两段力度更弱</td>
+</tr>
+</tbody>
+</table>
+<p>代码：生产 <a href="file:///workspace/chanstruct/src/chanstruct/divergence.py#L142-L163">divergence.py L142-163</a>；v8 <a href="file:///workspace/chanstruct/src/chanbei/classify.py#L230-L324">classify.py L230-324</a>、<a href="file:///workspace/chanstruct/src/chanbei/nesting.py#L58-L145">nesting.py L58-145</a>；v9 <a href="file:///workspace/chanstruct/src/chanstruct/divergence_v9.py#L710-L797">divergence_v9.py L710-797</a>。</p>
+<p>注意：生产层的 <code>kind="trend"</code> <strong>只表示“选了前一中枢离开段作参照”</strong>，并没有先验证 GG/DD 四支关系；它可以在中枢区间重叠时仍标 <code>trend</code>。这与“趋势用 GG/DD 四支关系”不是同一件事。</p>
+<h3 id="33-r">3.3 力度 R 的计算</h3>
+<table>
+<thead>
+<tr>
+<th>实现</th>
+<th>公式</th>
+<th>阈值/弱判</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>生产 <code>BaseScorer</code></td>
+<td><code>score = Σ w_i * (cur_i / ref_i) / Σ w_i</code>；默认权重 <code>amplitude 0.4 / area 0.4 / slope 0.2</code>；ref 分量 ≤0 时跳过并重新归一</td>
+<td><code>score &lt; divergence_threshold(=1.0)</code> → 背驰</td>
+</tr>
+<tr>
+<td>v8 <code>compute_force</code></td>
+<td><code>R = 0.5625*r_amp + 0.4375*r_slope</code>；<code>r_amp=amp_c/amp_b</code>；<code>r_slope=(amp_c/T_c)/(amp_b/T_b)</code>；<code>r_slope ≡ r_amp*T_b/T_c</code> 有断言；<code>r_ctr</code> 只诊断不进 R</td>
+<td><code>weak = r_amp&lt;1 且 r_slope&lt;1 且 R_raw&lt;0.95</code>（EPS=0.05）</td>
+</tr>
+<tr>
+<td>v9 <code>force_ratio</code></td>
+<td>分别输出 <code>r_amp=amp_c/amp_b</code>、<code>r_slope=(amp_c/bars_c)/(amp_b/bars_b)</code>、<code>r_area=area_c/area_r</code>；<strong>不合成 R</strong></td>
+<td><code>weakened = r_amp&lt;=0.90 且 r_slope&lt;=0.90</code>（<code>tol=0.10</code>）</td>
+</tr>
+</tbody>
+</table>
+<p>代码：生产 <a href="file:///workspace/chanstruct/src/chanstruct/divergence.py#L44-L71">divergence.py L44-71</a>、<a href="file:///workspace/chanstruct/src/chanstruct/divergence.py#L95-L140">L95-140</a>；v8 <a href="file:///workspace/chanstruct/src/chanbei/force.py#L135-L183">force.py L135-183</a>；v9 <a href="file:///workspace/chanstruct/src/chanstruct/divergence_v9.py#L664-L692">divergence_v9.py L664-692</a>。</p>
+<p>三者的“弱”不是同一个东西：生产是加权平均分 &lt;1；v8 是双分量 &lt;1 且综合 R&lt;0.95；v9 是双分量各 ≤0.90。A5 的 10% 容差只属于 v9。交接文档写的是“<code>R_amp</code>、<code>R_slope</code> 同时 ≤1 才算力度过”，没有写 10%；代码 v9 实际是 ≤0.90（<code>tol=0.10</code>），这是文档/代码的第二处不一致。</p>
+<h3 id="34-macd">3.4 MACD 的角色</h3>
+<table>
+<thead>
+<tr>
+<th>实现</th>
+<th>MACD 用法</th>
+<th>面积定义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>生产</td>
+<td>面积占打分权重 0.4，参与 <code>score</code>；MACD 不是独立门</td>
+<td><code>Macd.abs_area = abs(sum(hist[start:end+1]))</code>，正负柱会抵消</td>
+</tr>
+<tr>
+<td>v8</td>
+<td>只做确认/降级：<code>ratio&lt;1</code> → HIGH；<code>ratio&gt;=1</code> → LOW，且 <code>TREND_BC</code> 降为 <code>BC_CANDIDATE</code>；不可用 → MEDIUM；不改变 R</td>
+<td><code>MacdSeries.area</code> 按方向只累加同向柱（up 取正柱，down 取负柱）</td>
+</tr>
+<tr>
+<td>v9</td>
+<td><code>r_area</code>、<code>macd_half_ok = area_c*2 &lt; area_r</code> 只记录；<code>weakened</code> 不看 MACD；<strong>没有 DIF/DEA 检查</strong></td>
+<td>复用 <code>chanstruct.Macd.abs_area</code></td>
+</tr>
+</tbody>
+</table>
+<p>代码：生产 <a href="file:///workspace/chanstruct/src/chanstruct/macd.py#L46-L55">macd.py L46-55</a>；v8 <a href="file:///workspace/chanstruct/src/chanbei/macd.py#L41-L56">chanbei/macd.py L41-56</a>、<a href="file:///workspace/chanstruct/src/chanbei/macd.py#L64-L91">L64-91</a>、<a href="file:///workspace/chanstruct/src/chanbei/monitor.py#L467-L538">monitor.py L467-538</a>；v9 <a href="file:///workspace/chanstruct/src/chanstruct/divergence_v9.py#L664-L692">divergence_v9.py L664-692</a>。</p>
+<p>交接文档写 v9 的 MACD 门是“同向柱面积 ∧ DIF ∧ DEA 三者均 &lt;1”，但代码里没有 DIF/DEA 判断，也没有“三者均 &lt;1”的合取。这是<strong>文档声明、代码未实现</strong>，不是“已实现但没跑通”。</p>
+<h3 id="35">3.5 阈值/容差</h3>
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th style="text-align: right;">值</th>
+<th>位置</th>
+<th>适用范围</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>divergence_threshold</code></td>
+<td style="text-align: right;">1.0</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/config.py#L170-L171">config.py L170-171</a></td>
+<td>生产 <code>DivergenceDetector</code></td>
+</tr>
+<tr>
+<td>v8 <code>EPS</code></td>
+<td style="text-align: right;">0.05</td>
+<td><a href="file:///workspace/chanstruct/src/chanbei/force.py#L20">force.py L20</a></td>
+<td>v8 <code>weak</code> / <code>classify</code> / alerts</td>
+</tr>
+<tr>
+<td>v8 <code>TRIGGER</code></td>
+<td style="text-align: right;"><code>R&lt;0.95 &amp; r_amp&lt;1 &amp; r_slope&lt;1</code></td>
+<td><a href="file:///workspace/chanstruct/src/chanbei/monitor.py#L29-L30">monitor.py L29-30</a></td>
+<td>v8 逐根行</td>
+</tr>
+<tr>
+<td>v9 <code>tol</code></td>
+<td style="text-align: right;">0.10</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/divergence_v9.py#L664-L692">divergence_v9.py L664-692</a></td>
+<td>v9 <code>force_ratio</code></td>
+</tr>
+<tr>
+<td>v9 测试</td>
+<td style="text-align: right;"><code>force_ratio</code> 默认 <code>tolerance=0.10</code></td>
+<td><a href="file:///workspace/chanstruct/tests/test_divergence_v9.py#L168-L174">test_divergence_v9.py L168-174</a></td>
+<td>v9 单测</td>
+</tr>
+</tbody>
+</table>
+<h3 id="36">3.6 三态/五态与原因码</h3>
+<table>
+<thead>
+<tr>
+<th>实现</th>
+<th>状态集合</th>
+<th>是否有 UNDECIDABLE</th>
+<th>原因码</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>生产</td>
+<td><code>Divergence.kind ∈ {trend, consolidation, quasi}</code>；<code>Signal</code> 无状态机</td>
+<td>无</td>
+<td><code>detect</code> 失败时静默返回 None；无原因码</td>
+</tr>
+<tr>
+<td>v8</td>
+<td><code>IN_CENTER / NO_COMPARE / C_SEG_INCOMPLETE / FALSIFIED / WEAKENING / SPEED_DECAY / NEUTRAL</code>；事件 <code>TREND_BC / CONSOLIDATION_BC / BC_CANDIDATE</code></td>
+<td>无</td>
+<td>有：<code>NO_CENTER</code>、<code>NO_COMPARE_SEG</code>、<code>NO_INNER_ANCHOR</code>、<code>NO_PREV_LINE</code>、<code>NO_G1_REF</code>、<code>INNER_SEG_TOO_FEW</code> 等</td>
+</tr>
+<tr>
+<td>v9</td>
+<td><code>DivergenceV9.state ∈ {CONFIRMED, CANDIDATE}</code>（docstring 还写了 OBSERVE，代码未产生）</td>
+<td>无</td>
+<td>只有区间套停止理由 <code>结构不能再分 / 已到最小级别 / 内部找不到该级别背驰段</code></td>
+</tr>
+</tbody>
+</table>
+<p>结论：T2/T3 要求的“outcome + 原因码 + 覆盖率表”“三态/五态含 UNDECIDABLE”均未实现。v8 的原因码最接近，但它是 v8 结构链，不是 v9 单链。</p>
+<h3 id="37-position_bar-verdict_bar-invalidation-lag">3.7 position_bar / verdict_bar / invalidation / lag</h3>
+<table>
+<thead>
+<tr>
+<th>实现</th>
+<th>position 代理</th>
+<th>verdict 代理</th>
+<th>invalidation</th>
+<th>负时延检查</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>生产</td>
+<td><code>Signal.bar_index = seg.end.extreme_src</code></td>
+<td><code>Signal.confirmed_at = seg.confirmed_at</code></td>
+<td>无字段</td>
+<td>实跑 45 条信号，<code>confirmed_at &lt; bar_index</code> 为 0，lag 28–81；但没有断言</td>
+</tr>
+<tr>
+<td>v8</td>
+<td><code>event.C[1]</code> / <code>force_bar</code></td>
+<td><code>event.confirm_bar</code></td>
+<td><code>falsify</code> 字符串</td>
+<td>实跑 4 条事件，<code>confirm_bar &gt; force_bar</code>；没有断言；points=0，无法验证买卖点</td>
+</tr>
+<tr>
+<td>v9</td>
+<td><code>back_seg.end_bar</code></td>
+<td><code>DivergenceV9.confirm_bar</code></td>
+<td>字符串，如“若价格突破 3774.53 向下则本背驰失效”</td>
+<td>6 条 SL2 的 <code>confirm_bar - end_bar</code> 为 25–63（正）；1 条 SL3 为 <code>13671 - 14311 = -640</code>（负）</td>
+</tr>
+</tbody>
+</table>
+<p>v9 的 <code>confirm_bar</code> 计算是 <code>max(leave.conf_bar, ref.conf_bar, c.close_bar)</code>，只要其中任一非空就置 <code>CONFIRMED</code>（<a href="file:///workspace/chanstruct/src/chanstruct/divergence_v9.py#L748-L756">divergence_v9.py L748-756</a>、<a href="file:///workspace/chanstruct/src/chanstruct/divergence_v9.py#L778-L786">L778-786</a>）。它没有检查 <code>confirm_bar &gt;= back_seg.end_bar</code>，所以 SL3 那条负时延没有被拦截。SL3 这条的具体成因是：离开段是末段 tentative（<code>leave.conf_bar=None</code>），<code>c.close_bar=None</code>，于是 <code>cb</code> 取了参照段（8904→13671）的确认时间 13671；它看起来是 <code>CONFIRMED</code>，实际 verdict 早于背驰段起点 14311。</p>
+<h3 id="38">3.8 买卖点分类</h3>
+<table>
+<thead>
+<tr>
+<th>实现</th>
+<th>一类</th>
+<th>二类</th>
+<th>三类</th>
+<th>盘整背驰</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>生产 <code>signals.py</code></td>
+<td>只在 <code>div.kind=="trend"</code> 时 buy1/sell1</td>
+<td>一类后 next 反向线段不破前低/高 → buy2/sell2</td>
+<td><code>on_pivot_newborn</code> 产出 buy3/sell3</td>
+<td>不产生买卖点（docstring 明确“盘整背驰不构成规格意义的一买”）</td>
+</tr>
+<tr>
+<td>v8 <code>points.py</code></td>
+<td>只认 <code>state=="TREND_BC"</code> → buy1/sell1，<code>div_ref</code> 必填</td>
+<td>一类后首个反向 G2 段不创新 → buy2/sell2</td>
+<td>三类点分背驰源/结构源；结构源只进 <code>structure_context</code></td>
+<td>产 <code>CONSOLIDATION_BC</code> 事件，但不直接命名一类</td>
+</tr>
+<tr>
+<td>v9 <code>classify_action</code></td>
+<td><code>TREND</code> + leave down → 一买；up → 一卖</td>
+<td>无</td>
+<td>无</td>
+<td><code>CONSOLIDATION</code> → 震荡买点/震荡卖点</td>
+</tr>
+</tbody>
+</table>
+<p>生产实跑：<code>sell1 20 / buy1 15 / sell2 5 / buy2 5 / buy3 0 / sell3 0</code>。有 25 个中枢带 <code>third_point</code>，但三类点信号为 0：<code>PivotBuilder</code> 在后续 feed 才通过 <code>_link_previous</code> 把前一个中枢改成 <code>newborn</code>，而 <code>ChanEngine._on_segment</code> 只在当次 <code>changed</code> 列表里检查 <code>state=="newborn"</code>，前一个中枢不在列表里，所以 <code>on_pivot_newborn</code> 从未被调用（实跑 monkeypatch 计数 0 次）。这是<strong>代码事实</strong>，不是推测。</p>
+<p>v8 实跑：4 条事件（3 条 <code>CONSOLIDATION_BC</code>、1 条 <code>BC_CANDIDATE</code>），买卖点 0 条。原因是没有任何 <code>TREND_BC</code>，而 v8 一类点只认 <code>TREND_BC</code>；三类点需要派生过 G1 背驰的中枢，也没有。</p>
+<p>v9 实跑：6 条 SL2 背驰（2 TREND / 4 CONSOLIDATION），动作 <code>一买 1 / 一卖 1 / 震荡买点 2 / 震荡卖点 2</code>；另有 1 条 SL3 盘整背驰。v9 没有二类/三类点输出。</p>
+<h3 id="39">3.9 小转大、三类点、延伸/扩展/扩张</h3>
+<table>
+<thead>
+<tr>
+<th>概念</th>
+<th>代码现状</th>
+<th>代码位置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>小转大</td>
+<td><strong>未实现</strong>。<code>src</code> 内没有“小转大”判定或输出字段；只有 <code>divmon_test/beacon.py</code> 的注释提到“若存在该 case”</td>
+<td><code>grep 小转大</code> 仅命中注释</td>
+</tr>
+<tr>
+<td>三类点</td>
+<td>生产 <code>PivotBuilder._on_close</code> 产出 <code>third_point</code>（buy3/sell3）；v9 <code>build_centers</code> 在 <code>state=="破坏"</code> 时产出 <code>third_point</code>；v8 <code>points.third_class</code> 按 G1 中枢的离开/回抽判定</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/pivot.py#L94-L134">pivot.py L94-134</a>、<a href="file:///workspace/chanstruct/src/chanstruct/divergence_v9.py#L529-L544">divergence_v9.py L529-544</a>、<a href="file:///workspace/chanstruct/src/chanbei/points.py#L93-L129">points.py L93-129</a></td>
+</tr>
+<tr>
+<td>延伸</td>
+<td>同一中枢继续吸收与区间重叠的线段；生产不重算 ZG/ZD，只扩 gg/dd；v9 state=<code>延伸</code></td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/pivot.py#L82-L92">pivot.py L82-92</a>、<a href="file:///workspace/chanstruct/src/chanstruct/divergence_v9.py#L498-L527">divergence_v9.py L498-527</a></td>
+</tr>
+<tr>
+<td>扩展</td>
+<td>生产 <code>_link</code>：相邻中枢 <code>[ZD,ZG]</code> 区间重叠 → <code>expanded</code>，evidence 标“级别升级”</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/pivot.py#L147-L162">pivot.py L147-162</a></td>
+</tr>
+<tr>
+<td>扩张</td>
+<td>v9 <code>center_relation</code>：后中枢 ZG/ZD 已越过前中枢，但 GG/DD 仍重叠 → <code>expand_up/expand_down</code>；<code>link_centers</code> 标“扩张”，并给 <code>upgraded_level=max+1</code></td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/divergence_v9.py#L568-L606">divergence_v9.py L568-606</a></td>
+</tr>
+<tr>
+<td>新生</td>
+<td>生产 <code>_link</code>：相邻中枢区间不重叠 → <code>newborn</code>；v9 <code>center_relation</code> 的 <code>overlap</code> 分支 → <code>新生</code></td>
+<td>同上</td>
+</tr>
+<tr>
+<td>离开/破坏</td>
+<td>v9 中枢状态：离开段端点越过边界但下一段未留在外面 → <code>离开</code>；下一段也留在外面 → <code>破坏</code>（三类点）</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/divergence_v9.py#L512-L544">divergence_v9.py L512-544</a></td>
+</tr>
+</tbody>
+</table>
+<p><strong>术语冲突</strong>：生产的“扩展”是“相邻中枢区间重叠”，v9 的“扩张”是“ZG/ZD 分离但 GG/DD 仍重叠”。两者不是同一个条件，也不是同一个级别动作；报告和下游不能混用这两个词。</p>
+<h3 id="310">3.10 区间套与级别传播</h3>
+<ul>
+<li>v9 <code>nest_divergence</code>：从父段向下逐级 <code>tier-1</code>，子段必须 <code>start_bar/end_bar</code> 包含在父段内、同向、内部最后两段 <code>force_ratio</code> 更弱；只允许三个停止理由；找不到子级别时父背驰仍成立（<code>valid=True</code>）。代码：<a href="file:///workspace/chanstruct/src/chanstruct/divergence_v9.py#L809-L881">divergence_v9.py L809-881</a>。</li>
+<li>v8 <code>nest_g2</code>：内部笔对笔 + 父 C 对前同向 m1 + 父 C 对进入段 A，三者 AND；缺失与否定分开（<code>PARTIAL_NEST</code>）。代码：<a href="file:///workspace/chanstruct/src/chanbei/nesting.py#L58-L145">nesting.py L58-145</a>。</li>
+<li>生产层：没有区间套；<code>levels.py</code> 只提供“低级别线段→高级别笔”的映射工具，主引擎没有调用它做背驰递归。代码：<a href="file:///workspace/chanstruct/src/chanstruct/levels.py#L15-L53">levels.py L15-53</a>。</li>
+<li>“背驰只影响自身级别及以下”：v9 只向下钻；v8 的 <code>context.gate</code> 会用 L2 状态把 L1 信号升级为 HIGH，这是向上影响，不是“只影响自身及以下”；生产层没有多级别传播。代码：<a href="file:///workspace/chanstruct/src/chanbei/context.py#L91-L110">context.py L91-110</a>。</li>
+</ul>
+<h3 id="311">3.11 背驰层实跑数字</h3>
+<table>
+<thead>
+<tr>
+<th>路径</th>
+<th>结构数</th>
+<th>背驰输出</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>生产 <code>ChanEngine</code></td>
+<td>笔 1466（快照）/ 线段 155 / 中枢 26</td>
+<td><code>divergences 74</code>（trend 35 / quasi 27 / consolidation 12）；<code>signals 45</code>（sell1 20 / buy1 15 / sell2 5 / buy2 5）</td>
+</tr>
+<tr>
+<td>v8 <code>chanbei</code></td>
+<td>笔 1268 / G2 209 / G1 28 / m1 208 / m2 27</td>
+<td>table1 14106/16320；事件 4（CONSOLIDATION_BC 3 / BC_CANDIDATE 1）；买卖点 0；3K hints 190；alerts 5</td>
+</tr>
+<tr>
+<td>v9 线段零件</td>
+<td>parts 155 / centers 30 / trends 26</td>
+<td>背驰 6（TREND 2 / CONSOLIDATION 4；全部 CONFIRMED）；动作 一买 1 / 一卖 1 / 震荡买 2 / 震荡卖 2</td>
+</tr>
+<tr>
+<td>v9 走势段零件</td>
+<td>parts 17 / centers 3 / trends 3（全盘整）</td>
+<td>背驰 1（SL3 CONSOLIDATION，<code>confirm_bar=13671</code>，<code>back=14311..16231</code>）</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="4-d1d9">4. 当前实跑数字与已知偏差 D1–D9</h2>
+<h3 id="41">4.1 复现命令</h3>
+<pre><code class="language-bash">cd /workspace/chanstruct
+python -m pytest tests -q
+python _work/struct_metrics.py
+python _work/make_struct_report.py
+PYTHONPATH=src python -m chanbei run --csv _work/sh000001_1m.csv --out out/v8_result.json --report out/v8_report.txt
+</code></pre>
+<h3 id="42">4.2 结构基线（两套计数）</h3>
+<table>
+<thead>
+<tr>
+<th>口径</th>
+<th style="text-align: right;">笔</th>
+<th style="text-align: right;">线段</th>
+<th style="text-align: right;">走势段</th>
+<th style="text-align: right;">高一级</th>
+<th style="text-align: right;">线段中枢</th>
+<th style="text-align: right;">走势段中枢</th>
+<th style="text-align: right;">引导段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>引擎已产出对象（笔/线段不含 <code>current()</code>；走势段含末段 tentative）</td>
+<td style="text-align: right;">1465</td>
+<td style="text-align: right;">154</td>
+<td style="text-align: right;">17（16 确认+1 tentative）</td>
+<td style="text-align: right;">1（<code>build_level_chain</code>）</td>
+<td style="text-align: right;">26</td>
+<td style="text-align: right;">15</td>
+<td style="text-align: right;">18</td>
+</tr>
+<tr>
+<td>快照含末段 tentative（报告卡片）</td>
+<td style="text-align: right;">1466</td>
+<td style="text-align: right;">155</td>
+<td style="text-align: right;">17</td>
+<td style="text-align: right;">2（确认 1 + tentative 1）</td>
+<td style="text-align: right;">26</td>
+<td style="text-align: right;">15</td>
+<td style="text-align: right;">18</td>
+</tr>
+</tbody>
+</table>
+<p>说明：
+- <code>struct_metrics.py</code> 输出 <code>笔 1465 / 线段 154</code>；<code>make_struct_report.py</code> 用 <code>snap["bis"]/["segments"]</code>，额外加 <code>current()</code>，所以是 <code>1466/155</code>。
+- <code>build_level_chain</code> 返回 1 段高一级；<code>make_struct_report.py</code> 又对 <code>_make_upper_bis</code> + <code>SegmentBuilder.current()</code> 加了一段 tentative，所以是 2 段。
+- <code>rungs</code> 的 17 段里最后一段本来就是 tentative；报告不再额外加一段。</p>
+<h3 id="43-d1d9">4.3 D1–D9 对照</h3>
+<blockquote>
+<p>性质列：<code>代码事实</code> = 直接读代码或本次命令可复现；<code>定稿行为</code> = 交接文档声明已冻结、当前代码仍如此；<code>待裁定</code> = A1–A7 未决（A0 已裁定“切”，不在此列）。</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>编号</th>
+<th>文档描述</th>
+<th>本次实跑/代码核对</th>
+<th>性质</th>
+<th>证据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>D1</td>
+<td>线段 9 处断点、7 处同向相邻</td>
+<td>复现：9 断点（seg idx 5,80,98,104,116,127,133,135,138）、7 同向（5,98,104,116,127,133,135）；断点处跳过 2 或 3 笔，价差最大 59.38</td>
+<td>已知缺陷（结构层已冻结）+ 待裁定 A2</td>
+<td><code>struct_metrics</code> / <code>make_struct_report</code>；根因 <a href="file:///workspace/chanstruct/src/chanstruct/segment.py#L136-L141">segment.py L136-141</a></td>
+</tr>
+<tr>
+<td>D2</td>
+<td>高一级只切 1 确认 + 1 未完成，止于 bar 8904</td>
+<td>复现：确认段 2218→3966；tentative 段 3966→8904；末条走势段终点 16231，覆盖缺口 7327 根（约 45.1%）</td>
+<td>已知缺陷（结构层已冻结）+ 待裁定 A2</td>
+<td><code>make_struct_report</code> 输出 <code>S11</code> fail；<a href="file:///workspace/chanstruct/src/chanstruct/level_chain.py#L110-L116">level_chain.py L110-116</a></td>
+</tr>
+<tr>
+<td>D3</td>
+<td>L3 无确认点，<code>lag</code> 断言空过</td>
+<td><strong>需要区分“点”的含义</strong>：按当前 v9 走势段零件路径，SL3 产生 1 条 <code>CONFIRMED</code> 盘整背驰（<code>action=震荡买点</code>，<code>is_first_class=False</code>），<code>confirm_bar=13671</code> 早于背驰段起点 14311。若 D3 的“点”指一类点（一买/一卖），则 D3 未被推翻；若指任何确认背驰点，则与当前输出矛盾。若 D3 指本地未入库的 <code>v9_audit</code>，本仓库无法复现</td>
+<td>待核实（D3 与代码输出不一致）</td>
+<td>本次 v9 实跑；<a href="file:///workspace/chanstruct/src/chanstruct/divergence_v9.py#L748-L786">divergence_v9.py L748-786</a></td>
+</tr>
+<tr>
+<td>D4</td>
+<td><code>_work/make_v9_layers.py</code>、<code>probe_p1.py</code> ImportError</td>
+<td>两个脚本不在 <code>89ce96d</code> 的 <code>_work/</code>；<code>import chanstruct.center</code> 实测 <code>ModuleNotFoundError</code>；<code>_work/_archive/center_p0_20261214.py</code> 也不在仓库</td>
+<td>已知缺陷（未修复）</td>
+<td><code>ls _work</code>；<code>PYTHONPATH=src python -c "import chanstruct.center"</code></td>
+</tr>
+<tr>
+<td>D5</td>
+<td><code>divergence_v9</code> 仍自建结构</td>
+<td>代码存在：<code>build_kline_moves</code> L341、<code>build_upper_rungs</code> L424、<code>build_centers</code> L466、<code>build_trends</code> L611；实跑用 <code>parts_from_segments + build_centers</code> 得 30 个中枢，用 <code>parts_from_rungs</code> 得 3 个</td>
+<td>已知缺陷；T1 目标</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/divergence_v9.py#L341-L659">divergence_v9.py</a></td>
+</tr>
+<tr>
+<td>D6</td>
+<td><code>build_centers</code> 先判离开再判重叠，v9 口径 30</td>
+<td>复现 30（线段零件）/ 3（走势段零件）；机制：<code>_departure</code> 先判端点越界，若 <code>dep</code> 非空就直接走离开逻辑，不再检查该段是否仍与中枢区间重叠，导致中枢 span 被截断</td>
+<td>已知缺陷；待裁定 A1</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/divergence_v9.py#L498-L544">divergence_v9.py L498-544</a></td>
+</tr>
+<tr>
+<td>D7</td>
+<td><code>PivotBuilder</code> 26 vs <code>level_chain</code> 122/15</td>
+<td>复现：26（PivotBuilder）；122 个线段级滑动三元组 / 15 个走势段滑动三元组。122/15 不是“互不共用的中枢”，而是 <code>_strict_triples</code> / <code>_rung_triples</code> 的窗口数</td>
+<td>定稿行为（<code>PivotBuilder</code> 26 为生产口径）+ 待裁定 A1</td>
+<td><code>struct_metrics</code>；<a href="file:///workspace/chanstruct/src/chanstruct/level_chain.py#L23-L33">level_chain.py L23-33</a></td>
+</tr>
+<tr>
+<td>D8</td>
+<td>走势段长度倍差 33.34（#4/#13=143，最长 #15=4768，内含 2683 根线段 #102）</td>
+<td>复现：rung #4/#13 各 143 根；#15 4768 根；seg 102（0-based）2683 根；倍差 33.34。另：线段长度倍差 149.06（18~2683）</td>
+<td>已知缺陷（无验收断言）</td>
+<td><code>struct_metrics</code>；<code>rung_detail</code></td>
+</tr>
+<tr>
+<td>D9</td>
+<td>线段 #102 含 233 笔 / 24 个笔类中枢</td>
+<td>233 笔复现；2683 根复现；<strong>24 无法复现</strong>：按 <code>level_chain._strict_triples</code> 为 205 个滑动三元组；按不重叠贪心为 73；按 v8 G2 中枢（chanbei.chain）为 35</td>
+<td>待核实</td>
+<td>本次三种计数路径</td>
+</tr>
+</tbody>
+</table>
+<h3 id="44-d1d9">4.4 本次新增发现（不在 D1–D9）</h3>
+<table>
+<thead>
+<tr>
+<th>编号</th>
+<th>发现</th>
+<th>证据</th>
+<th>性质</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>N1</td>
+<td>v8 结构与 <code>chanstruct</code> 完全不同：<code>bis 1268 / G2 209 / G1 28</code> vs <code>1465 / 26 / 17</code></td>
+<td>v8 实跑；<a href="file:///workspace/chanstruct/src/chanbei/structure.py#L56-L110">structure.py L56-110</a> 的 <code>MIN_MI_GAP=4</code>、合并K线间距</td>
+<td>代码事实；T1 未达成的直接证据</td>
+</tr>
+<tr>
+<td>N2</td>
+<td>生产 <code>Pivot.level</code> 恒为 <code>"1m"</code>，没有“零件+1”；<code>Rung.level</code> 固定 <code>"第1级"</code></td>
+<td>26 个中枢 level 集合 <code>{"1m"}</code>；<a href="file:///workspace/chanstruct/src/chanstruct/pivot.py#L250">pivot.py L250</a>、<a href="file:///workspace/chanstruct/src/chanstruct/rungs.py#L79">rungs.py L79</a></td>
+<td>代码事实；与“级别是账本”冲突</td>
+</tr>
+<tr>
+<td>N3</td>
+<td>v8 的 <code>Bi.level</code> 全是 <code>"L1"</code>，不是 null</td>
+<td><code>Counter({'L1': 1268})</code>；<a href="file:///workspace/chanstruct/src/chanbei/structure.py#L99-L106">structure.py L99-106</a></td>
+<td>代码事实；若 v8 纳入验收，“笔 level 恒 null”不成立</td>
+</tr>
+<tr>
+<td>N4</td>
+<td>生产层 25 个 <code>third_point</code>，但 <code>buy3/sell3</code> 信号 0</td>
+<td>25 个中枢带 <code>third_point</code>；<code>on_pivot_newborn</code> monkeypatch 调用 0 次；<a href="file:///workspace/chanstruct/src/chanstruct/pivot.py#L137-L145">pivot.py L137-145</a>、<a href="file:///workspace/chanstruct/src/chanstruct/engine.py#L77-L80">engine.py L77-80</a></td>
+<td>代码事实；三类点未进信号流</td>
+</tr>
+<tr>
+<td>N5</td>
+<td>v8 table1 覆盖 14106/16320 = 86.4%，2214 根无逐根行</td>
+<td>v8 实跑；<code>diagnostics.table1_expected=16320</code></td>
+<td>实跑事实；与“每根至少一行”冲突</td>
+</tr>
+<tr>
+<td>N6</td>
+<td>v9 SL3 <code>confirm_bar=13671</code> &lt; <code>back_seg.start_bar=14311</code></td>
+<td>v9 实跑；<a href="file:///workspace/chanstruct/src/chanstruct/divergence_v9.py#L748-L786">divergence_v9.py L748-786</a></td>
+<td>实跑事实；前视风险</td>
+</tr>
+<tr>
+<td>N7</td>
+<td>MACD 的 DIF/DEA 门未实现；三套面积定义不同</td>
+<td>交接文档 vs <code>divergence_v9.force_ratio</code>；<a href="file:///workspace/chanstruct/src/chanstruct/macd.py#L46-L55">chanstruct/macd.py L46-55</a> vs <a href="file:///workspace/chanstruct/src/chanbei/macd.py#L41-L56">chanbei/macd.py L41-56</a></td>
+<td>文档声明未实现 + 代码事实</td>
+</tr>
+<tr>
+<td>N8</td>
+<td>README 的力度公式是旧版 <code>0.45/0.35/0.20</code>，代码是 <code>0.5625/0.4375</code></td>
+<td><a href="file:///workspace/chanstruct/README.md#L22">README.md L22</a> vs <a href="file:///workspace/chanstruct/src/chanbei/force.py#L20-L24">force.py L20-24</a>、<a href="file:///workspace/chanstruct/src/chanbei/tables.py#L97">tables.py L97</a></td>
+<td>文档/代码不一致</td>
+</tr>
+<tr>
+<td>N9</td>
+<td>v9 <code>parts_from_rungs</code> 的 <code>PartV9.idx</code> 从 1 开始，但下游 <code>seg_start/seg_end/leave_seg</code> 是列表位置，二者差 1</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/divergence_v9.py#L276">divergence_v9.py L276</a> vs <code>build_centers</code> 的 <code>i/j</code> 列表下标</td>
+<td>代码事实；按 idx join 会错位</td>
+</tr>
+<tr>
+<td>N10</td>
+<td><code>Pivot.state</code> 的 <code>"closed"</code> 会被 <code>_link</code> 覆盖成 <code>"newborn"/"expanded"</code></td>
+<td>最终 26 个中枢 state 只有 <code>newborn 25 / extending 1</code>；<a href="file:///workspace/chanstruct/src/chanstruct/pivot.py#L94-L134">pivot.py L94-134</a>、<a href="file:///workspace/chanstruct/src/chanstruct/pivot.py#L147-L162">L147-162</a></td>
+<td>代码事实；下游不能靠 state 判封口</td>
+</tr>
+<tr>
+<td>N11</td>
+<td>高一级切分用默认 <code>ChanConfig()</code>，不是引擎配置</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/level_chain.py#L112">level_chain.py L112</a></td>
+<td>代码事实；自定义配置不会传到高一级</td>
+</tr>
+<tr>
+<td>N12</td>
+<td><code>_work</code> 下没有 <code>make_v9_layers.py</code> / <code>probe_p1.py</code>，D4 的 ImportError 只能在“本地未入库脚本”语境下复现</td>
+<td><code>ls _work</code></td>
+<td>仓库事实</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="5">5. 人工复核清单</h2>
+<blockquote>
+<p>对照依据：用户上传的 <code>缠论Agent_口径与计算说明_v2.0.md</code>（下称 v2）。判断标签：<code>一致</code> = 代码行为与 v2 条款一致；<code>部分一致</code> = 主结构一致但缺字段/边界/前置；<code>不一致</code> = 代码行为与 v2 明确冲突；<code>未实现</code> = v2 有定义、代码没有对应路径；<code>v2 未规定</code> = v2 没有该条款，或该条是项目自加口径。v2 是口径说明，不是代码规范；本表只对 v2 文本负责，不对“原文”真实性负责。</p>
+</blockquote>
+<h3 id="51-v2">5.1 v2 重点条款逐条对照</h3>
+<table>
+<thead>
+<tr>
+<th>v2 条款</th>
+<th>v2 要求</th>
+<th>代码现状</th>
+<th>一致性</th>
+<th>需要人类确认什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>§0.5 口径分级</td>
+<td>每条规则必须归入“原文定义 / 原文精神推演 / 工程口径”，工程口径不得冒称原文</td>
+<td><code>src</code> 没有 provenance 字段；测试与报告不逐条标出处；<code>handover</code> 只有零散“工程口径”字样</td>
+<td>不一致/未落实</td>
+<td>是否要求代码输出或报告逐条带 provenance 标签；若不加，如何证明“未冒称原文”</td>
+</tr>
+<tr>
+<td>§3.4 端点合法性</td>
+<td>线段端点 = 特征序列分型确认点；<strong>禁止</strong>把“端点必须是段内极值”写成校验/断言；V 型分离合法，只记 <code>non_extreme_end</code></td>
+<td><code>SegmentBuilder._segment_ok</code> L412-417 对非 <code>seg2</code> 要求 <code>endp == best</code>（同向笔终点极值）；<code>seg2</code> 不要求区间绝对极值</td>
+<td>部分不一致</td>
+<td>这个“同向笔端点极值”校验是否保留；若保留，是否违反 §3.4 的禁止项</td>
+</tr>
+<tr>
+<td>§3.7 假段/断点</td>
+<td>同向相邻且后段未创新极值 → 后段并入前段；孤立笔 → 后段进入笔，后段起点前移到前段终点；禁止插虚拟笔</td>
+<td><code>_drain</code> L136-141 只 <code>cur_start += 1</code> 跳过一笔，未合并假段、未前移起点；实跑 9 断点、7 同向</td>
+<td>不一致（D1）</td>
+<td>A2 选“改断言承认断点”还是“按 §3.7 修 <code>segment.py</code>”；两条路都会改下游编号</td>
+</tr>
+<tr>
+<td>§4.3 两道必过校验</td>
+<td>①分型合法（不要求区间绝对极值）；②段内含 ≥1 个线段中枢；且“前瞻一层”下一段必须能成立</td>
+<td><code>seg2</code> 不要求绝对极值（符合①的一半）；<code>_rung_ok</code> L325-337 / <code>_segment_ok(seg2)</code> L394-417 只查 3 段重叠，不查 <code>PivotBuilder</code> 中枢；<code>_next_ok</code> L438-439 对 <code>seg2</code> 直接 <code>True</code></td>
+<td>部分不一致</td>
+<td>是否补“含中枢”与“前瞻一层”；补了会改 rung 切分与高一级覆盖</td>
+</tr>
+<tr>
+<td>§5.4 进入段奇偶律</td>
+<td>进入段 = 上一中枢离开段；<code>n_enter</code> 为奇数；非首个中枢候选首件步长 2；首个中枢可逐格放宽</td>
+<td><code>PivotBuilder._try_form</code> L216-232 从 <code>_scan_from</code> 起逐段 <code>start += 1</code> 滑动，没有奇偶律、没有步长 2</td>
+<td>不一致</td>
+<td>是否按 §5.4 重构 <code>PivotBuilder</code> 起算；这会直接影响 A1 的 26/30/122</td>
+</tr>
+<tr>
+<td>§7.8 十门判定树</td>
+<td>面积主链路 10 门：前提、段太短、柱缺失、c 过长、长度失配、面积过小、急促、0.80/1.0 衰竭、DIF/DEA 印证</td>
+<td>生产是加权平均分（0.4/0.4/0.2）；v9 是双比值 ≤0.90；v8 是自身门控；没有一套实现 §7.8</td>
+<td>未实现/不一致</td>
+<td>是否以 v2 §7.8 替换现有三套力度入口；若不替换，是否承认三套都是旁路</td>
+</tr>
+<tr>
+<td>§8 三态/七结局/结算</td>
+<td>返回值 <code>True/False/None/NO_CENTER/NO_DIV</code>；每段 <code>outcome</code> 七类必填；<code>owner_seg/event_bar/settle_bar/settle_status</code>；§8.5 <code>CANDIDATE/BROKEN/CONFIRMED</code></td>
+<td>生产无 <code>outcome</code>；v8 有 7 个逐根状态但不是七结局；v9 只有 <code>CONFIRMED/CANDIDATE</code>；三套都无 <code>settle</code> 字段；无 <code>BROKEN</code></td>
+<td>未实现/不一致</td>
+<td>是否落 T2/T3；<code>UNDECIDABLE</code> 与 v2 的 <code>None/NO_CENTER/NO_DIV</code> 如何映射</td>
+</tr>
+<tr>
+<td>§9.5 三票稳健性</td>
+<td>同一段在三组参数 <code>{1×, 2×, 0.5×}</code> 下必须同结论；不一致 → <code>None(UNSTABLE)</code>；只有三票一致 <code>False</code> 才可说不背驰</td>
+<td><code>src</code> 无三组参数枚举、无 <code>UNSTABLE</code>、无三票结果字段；生产/v8/v9 都只跑单组</td>
+<td>未实现</td>
+<td>是否把三票设为 L0 必做；若做，<code>graded/classic</code> 两模式的参数枚举如何同步</td>
+</tr>
+<tr>
+<td>§4.4/§5.6 中枢升级</td>
+<td>单中枢 <code>span &gt;= 9</code> 才升级；“接壤不是扩展”；3+3 从 <code>struct_i0 + 1</code> 起切；<code>SEG_CAP=3</code> 已删除</td>
+<td>生产 <code>_link</code> L147-162 把相邻 <code>[ZD,ZG]</code> 重叠标 <code>expanded</code>/“级别升级”；v9 <code>expand_up/down</code> L568-606 用 ZG/ZD 分离 + GG/DD 仍重叠；两者都不是“单中枢 span≥9”</td>
+<td>不一致</td>
+<td>是否删掉生产 <code>_link</code> 的“接壤=升级”；若删，26 个中枢的级别/联动会变</td>
+</tr>
+<tr>
+<td>§10.2 三类点</td>
+<td>只取中枢 <code>B</code> 的离开段 + 其后第一个反向<strong>已完成</strong>回抽；回抽不得跨中枢；突破失败要 <code>continue</code> 找新对</td>
+<td>生产 <code>_on_close</code> L94-134 用封口段真实极值；v9 <code>_stays_outside</code> L460-463 / <code>build_centers</code> L529-544 用离开段 + 下一段；都没有显式“回抽已完成/相邻位置”检查；生产 25 个三类点、0 信号</td>
+<td>部分不一致</td>
+<td>是否按 §10.2 重写三类点扫描；三类点是否必须进信号流</td>
+</tr>
+</tbody>
+</table>
+<p><strong>重点条款小结</strong>：10 条中 0 条完全一致；3 条部分一致（§3.4、§4.3、§10.2）；4 条不一致（§0.5、§3.7、§5.4、§4.4/§5.6）；3 条未实现（§7.8、§8、§9.5）。</p>
+<h3 id="52">5.2 全量口径清单</h3>
+<table>
+<thead>
+<tr>
+<th>口径问题</th>
+<th>代码现状</th>
+<th>与 v2 文档是否一致</th>
+<th>需要人类确认什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>笔的 level 必须 null</td>
+<td><code>chanstruct.Bi</code> 没有 level 字段；v9 <code>parts_from_bis</code> 显式 None；v8 <code>Bi.level="L1"</code>（1268 根全是 L1）</td>
+<td><code>v2 未规定</code>：§0.2 只把笔列为 L1/键 <code>pen</code>，没有 <code>level=null</code>；<code>null</code> 是项目口径</td>
+<td>v8 是否在“笔 level null”验收范围内；若在，v8 需要改或明确豁免</td>
+</tr>
+<tr>
+<td>中枢 = 零件 + 1</td>
+<td>v9 <code>CenterV9.level_num=win[0].tier+1</code>，真实数据断言通过；生产 <code>Pivot.level="1m"</code>，没有 +1</td>
+<td><code>部分一致</code>：§0.2 级别表与 §5.6 <code>level+1</code> 精神一致，但 v2 没有用 <code>level</code> 字段显式表达；v9 一致，生产不一致</td>
+<td>生产结构层是否也要数值账本；还是只认 v9 账本</td>
+</tr>
+<tr>
+<td>走势级别 = 所含最高中枢级别</td>
+<td>v9 <code>TrendV9.level_num=max(c.level_num)</code>，断言通过；生产 <code>Trend.level=cfg.level</code></td>
+<td><code>部分一致</code>：§0.2 表把走势段与线段中枢对应；v9 一致，生产 <code>Trend.level</code> 未按中枢重算</td>
+<td>生产 <code>Trend</code> 是否要按中枢重算级别</td>
+</tr>
+<tr>
+<td>跨级比较直接拒答</td>
+<td>v8 <code>levelguard.compare_force</code> 抛 <code>LevelMismatch</code>；v9 <code>force_ratio</code> 只拒方向不同，不拒级别不同；生产层无级别检查</td>
+<td><code>部分一致</code>：§7.1 要求同级别同向，§9.1 禁止 <code>units/sub</code> 混用；v8 一致，v9/生产缺检查</td>
+<td>v9 是否也要加级别一致断言；跨级拒答的“级别”用哪套标签</td>
+</tr>
+<tr>
+<td>判定单位 = 走势段终点</td>
+<td>生产是线段终点；v8 是窗口极值；v9 喂线段零件时是线段终点（SL2），喂走势段零件时才是走势段终点（SL3）</td>
+<td><code>部分一致</code>：§7.1/§8.3 以当前级别走势段的离开段为归属；生产/ v8 不一致，v9 只有 SL3 路径一致</td>
+<td>是否统一为走势段终点；SL2 线段终点背驰是否保留</td>
+</tr>
+<tr>
+<td>position_bar / verdict_bar / invalidation</td>
+<td>三套都没有这三个字段；v9 只有 <code>end_bar/confirm_bar/字符串 invalidation</code>；生产只有 <code>bar_index/confirmed_at</code></td>
+<td><code>未实现</code>：§8.3 用 <code>event_bar/settle_bar/settle_status</code>，§8.5 用 <code>confirm_bar</code> 与 <code>lag</code>；语义对应，但代码没有</td>
+<td>是否新增三字段；<code>position</code> 用 <code>extreme_src</code> 还是 <code>end_bar</code></td>
+</tr>
+<tr>
+<td>lag = verdict - position 只允许非负</td>
+<td>v9 无 lag 断言；SL3 实跑 <code>13671-14311=-640</code>；生产 45 条信号实跑无负值但无断言</td>
+<td><code>不一致</code>：§8.5 明确 <code>event_bar</code> 与 <code>confirm_bar</code> 的差即 <code>lag</code>，必须非负；v9 SL3 为负</td>
+<td>是否把“负时延直接报错”写成硬断言；SL3 这条怎么处理</td>
+</tr>
+<tr>
+<td>三态：成立/不成立/不可判（带原因码）</td>
+<td>生产无状态；v8 有 7 态+原因码；v9 只有 CONFIRMED/CANDIDATE</td>
+<td><code>不一致</code>：§8.1 的返回值是 <code>True/False/None/NO_CENTER/NO_DIV</code>，每条 <code>None</code> 必须带门与原因；代码没有统一三态</td>
+<td>三态以哪套为准；<code>UNDECIDABLE</code> 的原因码表由谁定</td>
+</tr>
+<tr>
+<td>五态含 UNDECIDABLE</td>
+<td>没有 UNDECIDABLE；v8/v9 状态集合都不含</td>
+<td><code>需先对齐术语</code>：§8.1 的五个返回值不含 <code>UNDECIDABLE</code> 名称；若项目五态指 <code>True/False/None/NO_CENTER/NO_DIV</code>，v2 有定义、代码未实现；若指 <code>UNDECIDABLE</code> 五态，v2 未用该词</td>
+<td>五态具体是哪五态；是否与 v2 §8.1 的五个返回值合并</td>
+</tr>
+<tr>
+<td>趋势用 GG/DD 四支，不能只比 ZG/ZD</td>
+<td>v9 <code>center_relation</code> 四支并有单测；生产 <code>trend.decompose</code> 只用 GG/DD 两结果；生产 <code>divergence</code> 的 <code>trend</code> 只看“前一中枢离开段”，不验证四支</td>
+<td><code>部分一致</code>：§7.3 的 T1–T4 要求同级别、同向不重叠且分离方向一致、c 含 B 的三类点、c 创新极值；v9 只实现 T2 的 GG/DD 分离，未验 T1/T3/T4</td>
+<td>趋势背驰是否必须先过 T1–T4；生产 <code>divergence.kind="trend"</code> 是否改名</td>
+</tr>
+<tr>
+<td>区分延伸/扩展/扩张</td>
+<td>生产“扩展”=相邻中枢区间重叠；v9“扩张”=ZG/ZD 分离但 GG/DD 仍重叠；两者条件不同</td>
+<td><code>不一致</code>：§4.4/§5.6 明确“接壤不是扩展”，升级看单中枢 <code>span&gt;=9</code>；生产把相邻区间重叠标 <code>expanded/级别升级</code>，v9 的扩张也不是 <code>span&gt;=9</code></td>
+<td>统一术语：扩展/扩张各指哪个条件；是否都按 <code>span&gt;=9</code> 升级</td>
+</tr>
+<tr>
+<td>三类点</td>
+<td>生产 <code>third_point</code> 25 个但信号 0；v9 <code>third_point</code> 18 个（线段零件）；v8 三类点分背驰源/结构源</td>
+<td><code>部分一致</code>：§10.2 只取 <code>B</code> 离开段 + 其后第一个反向已完成回抽，回抽不得跨中枢；三套都缺“已完成/相邻位置”显式检查</td>
+<td>三类点是否必须进信号流；结构源是否只进上下文</td>
+</tr>
+<tr>
+<td>小转大</td>
+<td><code>src</code> 未实现；“小转大”只在 <code>divmon_test/beacon.py</code> 注释出现</td>
+<td><code>未实现</code>：§9.8 要求 N0–N5，必要条件是最后次级别中枢出现三类买卖点，输出 <code>cls2_watch</code>，不得当一类点</td>
+<td>小转大的判定式；是否属于 v9 范围</td>
+</tr>
+<tr>
+<td>买卖点映射</td>
+<td>生产 trend→一买/一卖、盘整不产点、二类/三类有独立路径；v8 一类只认 TREND_BC；v9 只有一买/一卖/震荡买卖</td>
+<td><code>不一致</code>：§7.1/§7.4 规定趋势→一类点，盘整/类盘整→类一类点（强度降一档）；生产盘整不产点，v9 标“震荡买卖”，v8 只认 TREND_BC</td>
+<td>是否禁止“背驰级别→买卖点级别”的固定映射；盘整背驰是否产点</td>
+</tr>
+<tr>
+<td>力度 R 公式</td>
+<td>生产加权平均（0.4/0.4/0.2）；v8 <code>0.5625*r_amp+0.4375*r_slope</code>；v9 不合成 R，只看两个比值</td>
+<td><code>不一致</code>：§6.2/§6.3/§6.4/§7.8 以同向柱面积为主，柱高/DIF/DEA 作印证，配 10 门；三套都不是该主链路</td>
+<td>以哪套为唯一公式；是否允许 v8/v9 并存</td>
+</tr>
+<tr>
+<td>10% 容差</td>
+<td>v9 <code>tol=0.10</code>；v8 <code>EPS=0.05</code> / <code>R&lt;0.95</code>；生产 <code>threshold=1.0</code></td>
+<td><code>不一致</code>：§6.4 用 <code>amp_ratio&lt;0.90</code> 兜底，§7.8 用 0.80/1.0 门，没有统一 10%；v9 的 10% 是自加</td>
+<td>10% 是全局、分级，还是只用于 v9</td>
+</tr>
+<tr>
+<td>MACD 角色</td>
+<td>生产面积占权重；v8 confirm/downgrade；v9 只记录 <code>r_area/macd_half_ok</code>；DIF/DEA 门未实现</td>
+<td><code>不一致</code>：§6.1/§6.2/§7.8 要求分级 MACD（12/26/9、60/130/45、300/650/225、1500/3250/1125），同向柱面积主判，柱高/DIF/DEA 印证；三套都不同</td>
+<td>MACD 是主判、并列证据还是诊断；以哪种面积定义为准</td>
+</tr>
+<tr>
+<td>比较对象规则</td>
+<td>生产“前一中枢离开段/进入段/最近同向段”；v8 A/C + 中枢内同向段 + 区间套 AND；v9 前一中枢离开段/进入段/最近同向段</td>
+<td><code>部分一致</code>：§7.1 统一“背驰段=最后中枢离开段、比较段=最后中枢进入段”；生产趋势取前一中枢离开段，v8 用 A/C，v9 与 v2 接近但未统一</td>
+<td>以哪套为准；区间套是否必须 AND</td>
+</tr>
+<tr>
+<td>0 中枢走势段 LINE_ONLY</td>
+<td><code>tag_rung_levels</code> 对段内无中枢置 level=None + reason；无 <code>LINE_ONLY</code> 输出；生产无此路径</td>
+<td><code>v2 未规定</code>：§4.3.2 要求无中枢段不进本级，但没有 <code>LINE_ONLY</code> 术语；代码置 None + reason 语义接近，未落生产</td>
+<td>是否新增 LINE_ONLY；无中枢走势段是否参与背驰比较</td>
+</tr>
+<tr>
+<td>中枢口径</td>
+<td><code>PivotBuilder</code> 26；<code>level_chain</code> 122/15（滑动窗口）；<code>divergence_v9</code> 30/3（自建）</td>
+<td><code>部分一致</code>：§5.4 要求三重叠 + 进入段奇偶律；<code>PivotBuilder 26</code> 有三重叠但无奇偶律；<code>level_chain 122/15</code> 是滑动窗口；v9 30/3 自建</td>
+<td>以哪套为生产口径；122/15 是否只是窗口数</td>
+</tr>
+<tr>
+<td>九段切 / lv_up</td>
+<td>代码已九段切；<code>rung_split_nine</code>/<code>lv_up</code> 已删除；但切分依赖“跨度≥9 的已封口 PivotBuilder 中枢”，rung#15 未切</td>
+<td><code>部分一致</code>：v2 §4.4/§5.6 触发条件是单中枢 <code>span&gt;=9</code>，3+3 从 <code>struct_i0+1</code> 起切；代码用 PivotBuilder 大中枢 + <code>anchor</code>/first fractal，细节不同。<strong>A0 已裁定“切（现状）”；项目清单仍写待裁定，是陈旧</strong></td>
+<td>无（已裁定）；仅需同步项目口径清单，并确认实现细节是否按 v2 §4.4 收敛</td>
+</tr>
+<tr>
+<td>数据坐标</td>
+<td><code>dt</code>=合并组末根；<code>extreme_dt</code>=极值根；报告混用 <code>extreme_src + dt</code>；笔/线段/走势段分别有 561/63/13 个端点不一致</td>
+<td><code>部分不一致</code>：§8.3 要求 <code>event_bar</code> 与 <code>settle_bar</code> 分离，§9.1 用 <code>a_bar/b_bar</code>；v2 没有双时间源，但代码 <code>dt/extreme_dt</code> 混用，位置与时间不同源</td>
+<td>对账/回放以 <code>extreme_src</code> 还是 <code>dt</code> 为准；是否统一用 <code>extreme_dt</code></td>
+</tr>
+<tr>
+<td>计数口径</td>
+<td>1466/155/17/2（含 tentative）vs 1465/154/17/1（笔/线段不含 <code>current()</code>；走势段 17 含 1 tentative）</td>
+<td><code>v2 未规定</code>：v2 不规定具体计数基线；§8.2 只要求每段 <code>outcome</code> 必填、结局七类穷尽</td>
+<td>验收基线以哪套为准；tentative 是否计入</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="6">6. 证据分级</h2>
+<h3 id="61">6.1 已由代码或测试证明</h3>
+<table>
+<thead>
+<tr>
+<th>结论</th>
+<th>证据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pytest</code> 89 passed</td>
+<td>实跑输出 <code>89 passed in 25.83s</code></td>
+</tr>
+<tr>
+<td>v9 笔 level null、中枢=零件+1、走势=最高中枢级别</td>
+<td><code>assert_level_contract</code> 在真实数据上 <code>ok=True</code>；<a href="file:///workspace/chanstruct/tests/test_divergence_v9.py#L43-L71">test_divergence_v9.py L43-71</a></td>
+</tr>
+<tr>
+<td>v9 四支关系与扩张/新生区分</td>
+<td><a href="file:///workspace/chanstruct/tests/test_divergence_v9.py#L202-L229">test_divergence_v9.py L202-229</a>、<a href="file:///workspace/chanstruct/tests/test_divergence_v9.py#L150-L155">L150-155</a></td>
+</tr>
+<tr>
+<td>v9 10% 容差默认值</td>
+<td><a href="file:///workspace/chanstruct/tests/test_divergence_v9.py#L168-L174">test_divergence_v9.py L168-174</a></td>
+</tr>
+<tr>
+<td>v8 R 公式不含位置项、<code>r_slope</code> 恒等</td>
+<td><a href="file:///workspace/chanstruct/tests/test_chanbei_v8.py#L147-L163">test_chanbei_v8.py L147-163</a>、<a href="file:///workspace/chanstruct/tests/test_chanbei_v8.py#L91-L146">L91-146</a></td>
+</tr>
+<tr>
+<td>v8 跨级比较抛错</td>
+<td><a href="file:///workspace/chanstruct/tests/test_chanbei_v8.py#L626-L636">test_chanbei_v8.py L626-636</a></td>
+</tr>
+<tr>
+<td>v8 MACD confirm/downgrade</td>
+<td><a href="file:///workspace/chanstruct/tests/test_chanbei_v8.py#L549-L562">test_chanbei_v8.py L549-562</a></td>
+</tr>
+<tr>
+<td>中枢区间由前三段锁定、三类点封口、end_mark</td>
+<td><a href="file:///workspace/chanstruct/tests/test_pivot.py#L43-L165">test_pivot.py L43-165</a></td>
+</tr>
+<tr>
+<td>线段 case1/case2/缺口/合并方向</td>
+<td><a href="file:///workspace/chanstruct/tests/test_segment.py#L80-L193">test_segment.py L80-193</a></td>
+</tr>
+<tr>
+<td>日线走势段 7 段、首尾相连、涨跌交替</td>
+<td><a href="file:///workspace/chanstruct/tests/test_rungs.py#L85-L118">test_rungs.py L85-118</a></td>
+</tr>
+</tbody>
+</table>
+<h3 id="62">6.2 仅跑通（没有被测试断言）</h3>
+<table>
+<thead>
+<tr>
+<th>结论</th>
+<th>证据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1m 结构基线 1466/155/17/2/26/15/18</td>
+<td><code>make_struct_report.py</code> 输出；没有测试断言</td>
+</tr>
+<tr>
+<td>引擎已产出对象 1465/154/17/1/26/15/18</td>
+<td><code>struct_metrics.py</code> 输出；没有测试断言</td>
+</tr>
+<tr>
+<td>D1 9 断点 / 7 同向</td>
+<td><code>struct_metrics</code> 输出；测试用日线，不断言 1m</td>
+</tr>
+<tr>
+<td>D2 高一级止于 8904</td>
+<td><code>make_struct_report</code> 的 S11 fail；测试不断言</td>
+</tr>
+<tr>
+<td>D6 30/3</td>
+<td>本次 v9 实跑；测试只断言合成样例</td>
+</tr>
+<tr>
+<td>D7 122/15</td>
+<td><code>level_chain</code> 实跑；测试只断言 <code>test_level_chain</code> 的 demo 数据</td>
+</tr>
+<tr>
+<td>D8 倍差 33.34 / 线段倍差 149.06</td>
+<td><code>struct_metrics</code> 输出</td>
+</tr>
+<tr>
+<td>v8 1268/209/28、14106 行、4 事件、0 买卖点</td>
+<td>v8 实跑</td>
+</tr>
+<tr>
+<td>v9 SL2 6 条、SL3 1 条、SL3 负时延</td>
+<td>v9 实跑</td>
+</tr>
+<tr>
+<td>生产 74 背驰 / 45 信号 / 25 三类点 / 0 三类点信号</td>
+<td>生产实跑</td>
+</tr>
+<tr>
+<td>时间错位 561/63/13</td>
+<td>本次统计</td>
+</tr>
+</tbody>
+</table>
+<h3 id="63">6.3 推测或无法核实</h3>
+<table>
+<thead>
+<tr>
+<th>结论</th>
+<th>状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>D9 的 24 个笔类中枢</td>
+<td><strong>无法复现</strong>；当前三种计数路径分别 205/73/35。需要人类确认 24 的口径</td>
+</tr>
+<tr>
+<td>D3 的“L3 无确认点”</td>
+<td><strong>取决于“点”的定义</strong>：当前 v9 路径有 1 条 SL3 <code>CONFIRMED</code> 盘整背驰（非一类点）；若“点”指一类点则未推翻，若指任何确认背驰点则与输出矛盾。若指本地未入库 <code>v9_audit</code>，无法在 <code>89ce96d</code> 复现</td>
+</tr>
+<tr>
+<td>D2 的根因“rung#15 后特征序列分型不成立”</td>
+<td>代码与输出支持这个解释，但没有独立断言证明“分型不成立”是唯一原因</td>
+</tr>
+<tr>
+<td>v2 引用的原文课号/原文表述</td>
+<td>v2 已读入并按其文本对照；但本报告没有回查原文，无法证明 v2 的课号/引文本身准确。属于外部文献核验，不在本次代码复核范围</td>
+</tr>
+<tr>
+<td>“日期回填”</td>
+<td>代码中没有回填逻辑（可视为代码事实），但没有测试证明“缺行会被发现/拒绝”</td>
+</tr>
+<tr>
+<td><code>b35f4cc</code> 的 src 零改动</td>
+<td>本次 clone 不含该提交，无法独立比对；按任务说明采信</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="7">7. 附录</h2>
+<h3 id="71">7.1 关键文件与行号索引</h3>
+<table>
+<thead>
+<tr>
+<th>主题</th>
+<th>文件与行号</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>v2 口径文档</td>
+<td>用户上传 <code>缠论Agent_口径与计算说明_v2.0.md</code>（本报告第 5 节对照依据）</td>
+</tr>
+<tr>
+<td>数据入口 / 时间解析</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/feed.py#L13-L56">feed.py L13-56</a></td>
+</tr>
+<tr>
+<td>Bar / MergedBar / Endpoint / Fractal</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/types.py#L21-L166">types.py L21-166</a></td>
+</tr>
+<tr>
+<td>包含处理</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/inclusion.py#L21-L158">inclusion.py L21-158</a></td>
+</tr>
+<tr>
+<td>分型</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/fractal.py#L18-L136">fractal.py L18-136</a></td>
+</tr>
+<tr>
+<td>笔</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/bi.py#L42-L372">bi.py L42-372</a></td>
+</tr>
+<tr>
+<td>线段</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/segment.py#L29-L514">segment.py L29-514</a></td>
+</tr>
+<tr>
+<td>线段中枢</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/pivot.py#L28-L280">pivot.py L28-280</a></td>
+</tr>
+<tr>
+<td>走势段</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/rungs.py#L32-L372">rungs.py L32-372</a></td>
+</tr>
+<tr>
+<td>走势类型</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/trend.py#L14-L54">trend.py L14-54</a></td>
+</tr>
+<tr>
+<td>MACD</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/macd.py#L9-L72">macd.py L9-72</a></td>
+</tr>
+<tr>
+<td>生产背驰</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/divergence.py#L44-L163">divergence.py L44-163</a></td>
+</tr>
+<tr>
+<td>生产买卖点</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/signals.py#L19-L219">signals.py L19-219</a></td>
+</tr>
+<tr>
+<td>级别链</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/level_chain.py#L15-L148">level_chain.py L15-148</a></td>
+</tr>
+<tr>
+<td>v9 单链</td>
+<td><a href="file:///workspace/chanstruct/src/chanstruct/divergence_v9.py#L30-L1001">divergence_v9.py L30-1001</a></td>
+</tr>
+<tr>
+<td>v8 力度</td>
+<td><a href="file:///workspace/chanstruct/src/chanbei/force.py#L20-L241">force.py L20-241</a></td>
+</tr>
+<tr>
+<td>v8 级别守卫</td>
+<td><a href="file:///workspace/chanstruct/src/chanbei/levelguard.py#L20-L63">levelguard.py L20-63</a></td>
+</tr>
+<tr>
+<td>v8 分类</td>
+<td><a href="file:///workspace/chanstruct/src/chanbei/classify.py#L24-L324">classify.py L24-324</a></td>
+</tr>
+<tr>
+<td>v8 监测</td>
+<td><a href="file:///workspace/chanstruct/src/chanbei/monitor.py#L41-L665">monitor.py L41-665</a></td>
+</tr>
+<tr>
+<td>v8 买卖点</td>
+<td><a href="file:///workspace/chanstruct/src/chanbei/points.py#L17-L129">points.py L17-129</a></td>
+</tr>
+<tr>
+<td>报告生成</td>
+<td><a href="file:///workspace/chanstruct/_work/make_struct_report.py#L41-L231">make_struct_report.py L41-231</a></td>
+</tr>
+<tr>
+<td>结构度量</td>
+<td><a href="file:///workspace/chanstruct/_work/struct_metrics.py#L17-L114">struct_metrics.py L17-114</a></td>
+</tr>
+</tbody>
+</table>
+<h3 id="72">7.2 本次实跑的最小复现片段</h3>
+<pre><code class="language-python"># v9：线段零件与走势段零件的背驰数
+from chanstruct.config import ChanConfig
+from chanstruct.engine import ChanEngine
+from chanstruct.feed import CsvBarFeed
+from chanstruct import divergence_v9 as v9
+
+bars = list(CsvBarFeed(&quot;_work/sh000001_1m.csv&quot;))
+eng = ChanEngine(ChanConfig()); eng.rebuild(bars)
+
+segs = list(eng.segments.segments) + [eng.segments.current()]
+parts = v9.parts_from_segments(segs, eng.bars)
+centers = v9.build_centers(parts)
+trends = v9.build_trends(centers, parts)
+divs = v9.detect_divergences(centers, trends, parts, eng.macd, tol=0.10)
+print(len(parts), len(centers), len(trends), len(divs))  # 155 30 26 6
+
+rungs = list(eng.rungs.rungs)
+rparts = v9.parts_from_rungs(rungs, eng.bars)
+rcenters = v9.build_centers(rparts)
+rtrends = v9.build_trends(rcenters, rparts)
+rdivs = v9.detect_divergences(rcenters, rtrends, rparts, eng.macd, tol=0.10)
+print(len(rparts), len(rcenters), len(rtrends), len(rdivs))  # 17 3 3 1
+print(rdivs[0].confirm_bar, rdivs[0].back_seg.start_bar)  # 13671 14311
+</code></pre>
+<h3 id="73">7.3 术语对照（按代码实际含义）</h3>
+<table>
+<thead>
+<tr>
+<th>词</th>
+<th>本仓库代码里的实际含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>趋势</td>
+<td>生产：≥2 个同向、GG/DD 不重叠的中枢；v8：通过硬前提且 GG/DD 不重叠；v9：<code>trend_up/trend_down</code> 关系连接的 ≥2 中枢</td>
+</tr>
+<tr>
+<td>盘整</td>
+<td>生产：不足 2 个同向不重叠中枢；v8：未通过趋势硬前提；v9：非趋势组</td>
+</tr>
+<tr>
+<td>背驰</td>
+<td>生产：加权分 &lt;1；v8：双分量 &lt;1 且 R&lt;0.95；v9：双分量各 ≤0.90</td>
+</tr>
+<tr>
+<td>三类点</td>
+<td>中枢结束后，离开段完全在区间外，回抽不重回；三套实现的价格取法不同</td>
+</tr>
+<tr>
+<td>延伸</td>
+<td>同一中枢继续吸收重叠线段，区间不重算</td>
+</tr>
+<tr>
+<td>扩展</td>
+<td>生产：相邻中枢区间重叠，标“级别升级”</td>
+</tr>
+<tr>
+<td>扩张</td>
+<td>v9：ZG/ZD 分离但 GG/DD 仍重叠，标“扩张”，<code>upgraded_level=max+1</code></td>
+</tr>
+<tr>
+<td>新生</td>
+<td>相邻中枢区间不重叠；或 v9 四支的 <code>overlap</code> 分支</td>
+</tr>
+<tr>
+<td>离开 / 破坏</td>
+<td>v9 中枢状态；破坏 = 离开后下一段仍留在外面，同时生成三类点</td>
+</tr>
+<tr>
+<td>小转大</td>
+<td>未实现</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="8">8. 复核边界声明</h2>
+<ol>
+<li>本报告只描述 <code>89ce96d</code> 的代码事实与本次实跑结果；A0 已按团队知识库记录为“切（现状）”，本报告不裁决 A1–A7。</li>
+<li>报告中的“一致”指与用户上传的 <code>缠论Agent_口径与计算说明_v2.0.md</code> 的逐条对照；仓库内 <code>docs/handover_20261215.md</code>、<code>docs/MANIFEST.md</code>、<code>README.md</code> 只作交接材料，不作为 v2 替代。</li>
+<li>“已由测试证明”仅指 <code>pytest tests -q</code> 覆盖的断言；“仅跑通”指本次命令输出，没有测试锁定；“推测/无法核实”已在 6.3 标明。</li>
+<li>本报告没有修改生产代码、测试或基准数据；<code>out/</code> 与 <code>_work/struct_metrics.json</code> 是脚本重生成产物，<code>.gitignore</code> 已排除。</li>
+</ol>
+</main>
+</body>
+</html>

@@ -1,0 +1,531 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ChanOps 系统层审核与修复方案 2026-12-26</title><style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1b2430;--muted:#5b6775;--line:#dde3ea;--accent:#1d4ed8;
+--red:#dc2626;--green:#15803d;--amber:#b45309;--code:#f1f5f9;}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.7 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:1320px;margin:0 auto;padding:28px 22px 70px}
+h1{font-size:27px;line-height:1.3;margin:0 0 14px;letter-spacing:-.3px}
+h2{font-size:21px;margin:38px 0 12px;padding:8px 0 8px 12px;border-left:5px solid var(--accent);background:#eef3ff;border-radius:0 6px 6px 0}
+h3{font-size:17px;margin:26px 0 10px;color:#0f2a66}
+p{margin:9px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+blockquote{margin:14px 0;padding:12px 16px;background:#fff7ed;border:1px solid #fed7aa;border-left:5px solid var(--amber);border-radius:6px}
+blockquote p{margin:0}
+code{font:13px/1.5 ui-monospace,Consolas,Menlo,monospace;background:var(--code);padding:1px 5px;border-radius:4px;color:#0f172a}
+pre.code{background:#0f172a;color:#e2e8f0;padding:14px 16px;border-radius:8px;overflow:auto;font:12.5px/1.6 ui-monospace,Consolas,Menlo,monospace;white-space:pre}
+pre.code code{background:transparent;color:inherit;padding:0;font-size:inherit}
+.tw{overflow-x:auto;margin:14px 0;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+table{border-collapse:collapse;width:100%;min-width:900px;font-size:13px;line-height:1.6}
+th{background:#eef2f8;text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);font-weight:600;white-space:nowrap}
+td{padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:0}
+tbody tr:nth-child(even){background:#fafbfd}
+td strong{color:#0f2a66}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:12px;margin:16px 0 6px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.kpi .v{font-size:24px;font-weight:700;letter-spacing:-.5px}
+.kpi .k{font-size:12px;color:var(--muted)}
+.kpi.bad .v{color:var(--red)}
+.kpi.ok .v{color:var(--green)}
+.nav{position:sticky;top:0;z-index:5;background:rgba(246,247,249,.94);backdrop-filter:blur(6px);padding:8px 22px;border-bottom:1px solid var(--line);display:flex;gap:14px;flex-wrap:wrap;font-size:13px}
+.nav a{color:var(--accent);text-decoration:none}
+.nav a:hover{text-decoration:underline}
+.note{font-size:12.5px;color:var(--muted)}
+</style></head><body><div class="wrap">
+<div class="kpis">
+  <div class="kpi bad"><div class="v">9 / 45</div><div class="k">系统断言 PASS（36 FAIL）</div></div>
+  <div class="kpi bad"><div class="v">4 套</div><div class="k">背驰/中枢真相源并存</div></div>
+  <div class="kpi bad"><div class="v">9 / 7</div><div class="k">线段断链 / 同向相邻</div></div>
+  <div class="kpi bad"><div class="v">24 / 25</div><div class="k">leave_seg 不是真离开段</div></div>
+  <div class="kpi bad"><div class="v">0 / 25</div><div class="k">引擎输出的三买三卖信号</div></div>
+  <div class="kpi bad"><div class="v">89 passed</div><div class="k">测试在锁旧方言，不是证明正确</div></div>
+</div>
+<h1>ChanOps 系统层审核与修复方案（chanstruct-main）</h1>
+<ul>
+<li>审核对象：<code>C:/Users/hp/Downloads/chanstruct-main.zip</code>（sha256 <code>c6522ceebdf7557aa06602d1cec1b712f459e4e9db209fa748538f00683d05b1</code>，解压于 <code>repo/chanstruct-main</code>，10,341 行 Python）</li>
+<li>对照口径：<code>缠论Agent_口径与计算说明 v2.1</code>（下称「口径」）、缠论原文（第 17/18/20/33/44/61/62/65/67/71/77/78 课）</li>
+<li>对照输出：<code>source/demo_data.json</code>（sha256 <code>60e4628d…</code>，2026-12-26 09:54 生成，config_hash <code>5f979a753f24a96e</code>）</li>
+<li>审核方式：直接运行代码库复算。<code>pytest tests</code> 基线 <strong>89 passed</strong>；<code>python system_audit.py</code> <strong>45 项断言：PASS 9 / FAIL 36</strong>（输出见 <code>system_audit_output.txt</code>）。</li>
+<li>边界：无 git 历史；无 <code>build_demo.py</code>；无其它标的/周期样本；<code>src/chanbei/</code> 只做结构与依赖审查（未逐行复算）。所有结论均给到「文件:行号 + CHK 断言码」。</li>
+</ul>
+<hr>
+<h2>0. 结论摘要</h2>
+<p><strong>demo 的错误不是「demo 脚本写错了」，而是系统层四个真相源并存、字段语义被跨模块误用、状态/时点能力缺失、测试把旧方言锁成基线。</strong> 只修页面或只修某一个函数，会把矛盾推到下一层。</p>
+<p>五个最关键事实（全部可复算）：</p>
+<ol>
+<li><strong>一套数据、三套背驰结论</strong>：<code>ChanEngine</code> 自带 <code>divergence.py + signals.py</code> 在同一份数据上产出 <strong>74 条背驰 / 45 个信号（buy3+sell3 = 0）</strong>；<code>divergence_v9.py</code> 产出 <strong>6 条背驰</strong>（段含 tent）或 <strong>5 条</strong>（仅确认段）；demo 的 5 条「震荡买点」= <code>PivotBuilder</code> 中枢 + <code>v9.detect_divergences</code> 的<strong>第三种拼装</strong>，由库外脚本完成（CHK-040/005/006/045）。</li>
+<li><strong>中枢字段 <code>leave_seg</code> 被误当「离开段」</strong>：<code>PivotBuilder</code> 的 <code>leave_seg</code> 是<strong>封口/回抽段</strong>（<code>leave_seg == third_point.seg</code>，25/25；tests 明确锁定），24/25 并不沿自身方向越出中枢边界。下游把它当背驰离开段，直接造成 demo 5/5「震荡买点」实为三买回抽段（CHK-033/034/041/044）。</li>
+<li><strong>结构链断层 + 无门禁</strong>：线段 <strong>9 处断链、7 处同向相邻</strong>（<code>segment._drain</code> 丢弃「连接笔」）；走势段边界 <strong>9 个切点切穿 8 个中枢</strong>（PivotBuilder 文档明确允许跨走势段，与口径 D1 相反）；高一级走势段 <strong>cov 只到 bar 8904（缺 45.1%）</strong>，且同一函数两条路径返回 1 段 / 2 段（CHK-010/011/025/026/030/031）。</li>
+<li><strong>状态/时点能力缺失</strong>：<code>Signal</code> 没有 <code>state/invalidated_at</code>；<code>DivergenceV9</code> 的 <code>CONFIRMED</code> 只看 <code>confirm_bar</code> 是否存在（4/5 未过自身 MACD 门），5/5 后来都跌破失效价仍显示已确认；<code>Engine</code> 没有 <code>stateAt(cursor)</code>，只有全量快照，且 <code>load_state</code> 存了 snapshot 却不用、每次重放 16320 根（CHK-042/043/050/051/052）。</li>
+<li><strong>89 passed 是「锁住缺陷的绿」</strong>：<code>tests/test_rungs.py:95</code> 断言中枢必须跨走势段；<code>test_pivot.py:69</code> 锁定 <code>leave_seg</code> 是三类点封口段；<code>tests</code> 没有一条真实数据链不变量测试。系统没有 <code>gates</code>，<code>level_chain</code> 的 invariants 直接写死 <code>"ok": True</code>（CHK-053/054/059/060/061/062）。</li>
+</ol>
+<h3>根因拓扑</h3>
+<pre class="code"><code>            口径 v2.1（L1–L4 / D1–D5 / 禁 3+3 / 零宽允许）
+                          │ 未落到代码；测试反向锁定旧方言
+                          ▼
+K线─包含─分型─笔─┬─► 线段 SegmentBuilder ──(9 断链 / 7 同向)──► RungBuilder(3-3 + _normalize 静默覆盖)
+                 │        │                                              │
+                 │        ▼                                              ▼
+                 │   PivotBuilder(跨段 / leave_seg=封口段 / 原始极值 vs 端点价双源)
+                 │        ├──────────────► ThirdPoint 25 ────────────────┐
+                 │        ├──────────────► Engine.divergence.py ─► 74 div / 45 sig (0 三买)
+                 │        └─(库外适配)──► divergence_v9.force_ratio ─► 5 条「震荡买点」
+                 │                                   ▲                      │
+                 └─► level_chain(审计即生产) ─► upper 1/2 段、cov 8904   │
+                                                                         ▼
+库外 build_demo.py（不在库）＋ level_chain 拼装 ──► demo_data.json ──► 前端 conclusionAt（回放泄漏）</code></pre>
+<h3>对上一份《demo 审核报告》的两处校准（重要）</h3>
+<p>上一份报告在「输出层事实」上成立，但两条归因在 v2.1 口径下不成立，本方案据代码实算更正：</p>
+<div class="tw"><table><thead><tr><th>上一份结论</th><th>实算与口径</th><th>正确表述</th></tr></thead><tbody>
+<tr><td>反例1：10-13 低点 3800.11 被「包含处理方向」吞掉</td><td><code>inclusion.merged[4638]</code> 的 low 仍是 3800.11、<code>low_src=5760</code>；顶部 M4637 与底部 M4638 中心相邻（gap=1 &lt; <code>bi_min_fx_gap=2</code>），<code>can_form=False</code>，笔 517 止于 3836.91</td><td>不是包含处理吞极值；是<strong>结构端点跳过 V 型极值</strong>（口径 §3.4 明确合法）。真正的问题是系统<strong>没有把「结构端点」与「区间极值/风控极值」分成两个字段</strong>：PivotBuilder 用 <code>_ext()</code> 取原始区间极值做 ZG/ZD/GG/DD，线段/笔端点用分型价，同一页面混用 → 差 36.80</td></tr>
+<tr><td>B-02：6 个线段终点非区间极值 = 错误；C-04：GG/DD 与段极值不符 = 错误</td><td>口径 §3.4 明文：<strong>禁止把「端点必须是段内极值」写成校验</strong>；§3.4 注：用于中枢/力度可标准化为区间极值</td><td>「端点非极值」本身合法（只记 <code>non_extreme_end</code> 提示）。真正的错误是 <strong>Pivot 的 <code>zg/zd</code>（原始极值）与 <code>evidence.g/d</code>（线段端点价）双源</strong>（CHK-032），以及 <code>part.high/low</code> 与 <code>end_px</code> 混用</td></tr>
+</tbody></table></div>
+<p>其余核心结论（9 断链、切穿中枢、<code>leave_seg</code> 语义、high-level 覆盖、回放泄漏、5/5 重复标注）均被本次代码复算证实并定位到函数。</p>
+<hr>
+<h2>1. 复现与基线</h2>
+<pre class="code"><code># 1) 代码库基线（锁旧方言的 89 项全绿）
+cd repo/chanstruct-main
+python -m pytest tests -q            # 89 passed in ~24s
+
+# 2) 系统层断言（本方案证据）
+cd ../..
+python system_audit.py               # 45 checks, PASS 9, FAIL 36
+
+# 3) 复现 demo 的 5 条「震荡买点」来源：PivotBuilder 中枢 + v9 力度
+#    见 system_audit.py 中 CHK-005（replicated=5, 全为 CONSOLIDATION）</code></pre>
+<p><strong>来源证明（CHK-001~005）</strong>：<code>ChanConfig().hash == demo.meta.config_hash</code>；demo 26 个中枢的 <code>zg/zd/gg/dd/dir</code> 与 <code>PivotBuilder</code> 26/26 一致；demo 25 个三类点与 <code>PivotBuilder.third_point</code> 价/src 25/25 一致；demo 5 条背驰用 <code>PivotBuilder</code> 中枢喂 <code>v9.detect_divergences</code> 精确复现（5 条、全 CONSOLIDATION、全「震荡买点」）。即：<strong>demo = 引擎快照的结构 + PivotBuilder 中枢 + v9 力度 + 库外拼装</strong>。</p>
+<hr>
+<h2>2. 系统现状：模块、调用链与四个真相源</h2>
+<h3>2.1 模块地图</h3>
+<div class="tw"><table><thead><tr><th>层</th><th>模块</th><th>行数</th><th>实际角色</th><th>谁消费</th></tr></thead><tbody>
+<tr><td>L0-L3</td><td><code>inclusion.py / fractal.py / bi.py / segment.py</code></td><td>1,181</td><td>流式结构主链（含独立批量等价实现）</td><td><code>engine.py</code>、tests</td></tr>
+<tr><td>L4-L6</td><td><code>pivot.py / rungs.py</code></td><td>652</td><td>线段中枢（全局滑窗）+ 走势段（特征序列 + 3-3）</td><td><code>engine.py</code>、<code>_work/make_struct_report.py</code></td></tr>
+<tr><td>审计/生产混合</td><td><code>level_chain.py</code></td><td>148</td><td>级别嵌套审计，同时产出 <code>upper</code> 与「走势段中枢 15」</td><td><code>_work/make_struct_report.py</code>、<strong>demo（经库外脚本）</strong></td></tr>
+<tr><td>运行时</td><td><code>engine.py / snapshot.py / macd.py / feed.py</code></td><td>456</td><td>增量/全量引擎、快照；<strong>无 as-of 接口</strong></td><td>CLI、报告、demo</td></tr>
+<tr><td>背驰 A</td><td><code>divergence.py / signals.py / trend.py</code></td><td>436</td><td>引擎内背驰/走势/信号（另一套口径）</td><td><code>engine.py</code>（demo 没用）</td></tr>
+<tr><td>背驰 B</td><td><code>divergence_v9.py</code></td><td>1,001</td><td>单链 v9 判定；<strong>自带 <code>build_centers/build_trends/build_kline_moves/build_upper_rungs</code></strong></td><td>仅 <code>tests/test_divergence_v9.py</code>（demo 经库外适配只用其 <code>force_ratio</code> 思路）</td></tr>
+<tr><td>背驰 C</td><td><code>src/chanbei/*</code>（12 文件）</td><td>2,892</td><td>另一套完整结构+监测内核（<strong>不 import chanstruct</strong>）</td><td><code>chanbei</code> CLI/tests（demo 未用）</td></tr>
+<tr><td>报告/演示</td><td><code>_work/make_struct_report.py / struct_template.html / struct_metrics.py</code></td><td>—</td><td>报告层重新拼装 upper/统计</td><td>历史 HTML/JSON</td></tr>
+<tr><td>演示构建</td><td><code>demo/build_demo.py</code></td><td><strong>缺失</strong></td><td>生成 <code>demo_data.json</code> 与 <code>chanops_demo.html</code></td><td>交付 zip（仅产物）</td></tr>
+</tbody></table></div>
+<h3>2.2 实际调用链与断裂点</h3>
+<ol>
+<li><code>ChanEngine.rebuild(bars)</code>：逐根 <code>update</code> → <code>inclusion</code> → <code>fractal</code> → <code>bi</code> → <code>segment</code> → <code>_on_segment</code>：<code>pivots.feed(seg)</code> → <code>divergence_detect</code> → <code>signals.on_segment</code> →（若 <code>changed</code> 中 <code>state=="newborn"</code>）<code>signals.on_pivot_newborn</code>。</li>
+<li><code>snapshot()</code>：把 confirmed 段 <strong>加上 tentative 当前段</strong> 一起喂 <code>rungs.rebuild</code>（<code>engine.py:122-125</code>）；pivots 已由 confirmed 段增量生成；<code>trends</code> 由 <code>trend.decompose</code> 用 GG/DD 分组；<code>upper</code> <strong>不在快照</strong>。</li>
+<li><code>upper</code> 与「走势段中枢 15」由报告脚本事后调用 <code>level_chain.build_level_chain</code>；同一脚本又单独用 <code>_make_upper_bis</code> + <code>SegmentBuilder</code> 重建 upper（<code>make_struct_report.py:98-106</code>），两条路径段数 1 vs 2。</li>
+<li>demo 构建脚本在库外：它拿引擎结构 + <code>PivotBuilder</code> 中枢，再用 v9 的力度比较/判定逻辑生成 5 条背驰，把 <code>Pivot.leave_seg</code> 当背驰离开段；用 <code>level_chain</code> 拿 upper；用 <code>PivotBuilder.third_point</code> 出 25 个三类点；自己算 <code>verdict1/lag/s5/v5</code>。</li>
+<li>前端 <code>conclusionAt(cursor)</code> 直接过滤全样本对象（上一轮已证：cursor=14320 显示未来 1911 根），因为系统<strong>没有</strong> <code>stateAt(cursor)</code> 可用。</li>
+</ol>
+<h3>2.3 四个真相源（同一事实的不同数字）</h3>
+<div class="tw"><table><thead><tr><th>事实</th><th>来源 1</th><th>来源 2</th><th>来源 3</th><th>demo 采用</th></tr></thead><tbody>
+<tr><td>线段中枢</td><td><code>PivotBuilder</code> <strong>26</strong></td><td><code>v9.build_centers</code> <strong>30</strong></td><td><code>level_chain._strict_triples</code> <strong>122</strong>（线段级三三窗口）</td><td>PivotBuilder 26</td></tr>
+<tr><td>走势类型</td><td><code>trend.decompose</code>：26 条全单中枢</td><td><code>v9.build_trends</code>：26 条全盘整（输入为 PivotBuilder 中枢时 relations 全 expand）</td><td>口径 D4：25 对相邻中枢 100% 按 ZD/ZG 分离（13 上 / 12 下）</td><td>「26 条盘整」</td></tr>
+<tr><td>背驰</td><td><code>Engine.divergence</code> <strong>74</strong>（trend 35）</td><td><code>v9.detect_divergences</code>（v9 中枢）<strong>6</strong></td><td><code>v9</code> + PivotBuilder 中枢（demo）<strong>5</strong></td><td>5</td></tr>
+<tr><td>高一级走势段</td><td><code>level_chain.upper</code> <strong>1</strong></td><td>报告脚本 <code>up_objs</code> <strong>2</strong></td><td><code>snapshot</code> <strong>无</strong></td><td>2</td></tr>
+</tbody></table></div>
+<hr>
+<h2>3. 问题清单（完整，按域分组）</h2>
+<blockquote><p>位置 = <code>src/chanstruct/...</code>（除注明）；证据 = <code>system_audit.py</code> 的 CHK 码；每条均可复现。优先级：P0 阻断（结构/信号不可信）、P1 重要（一致性/回放/口径）、P2 工程项。</p></blockquote>
+<h3>3.1 架构与真相源（ARCH）</h3>
+<div class="tw"><table><thead><tr><th>ID</th><th>位置</th><th>现象与证据</th><th>根因</th><th>影响范围</th><th>修复要点</th><th>优先级</th></tr></thead><tbody>
+<tr><td><strong>ARCH-01</strong></td><td><code>divergence.py</code>、<code>signals.py</code>、<code>divergence_v9.py</code></td><td>同一数据 74 vs 6 vs 5 条背驰；引擎 45 信号（0 个三买信号）vs demo 25 三类点（CHK-040/045）</td><td>背驰有三套实现，无唯一入口；demo 用第四种拼装</td><td>所有信号/结论/回测/展示；任何下游无法知道哪套为准</td><td>保留<strong>一套</strong>背驰服务（建议以 v9 判定树为基线、移除其自建结构），删除/归档其余两套；单入口 <code>analyze(snapshot, config)</code></td><td>P0</td></tr>
+<tr><td><strong>ARCH-02</strong></td><td><code>pivot.py:216</code> vs <code>divergence_v9.py:466</code></td><td><code>build_centers</code> 30 vs <code>PivotBuilder</code> 26（CHK-006）；v9 先判离开再判重叠（<code>L500</code>），PivotBuilder 先判重叠再封口</td><td>同一层两套中枢算法 + 两套离开语义</td><td>中枢编号/背驰/三类点/前端全部错位</td><td>v9 删除 <code>build_centers/build_trends/build_kline_moves/build_upper_rungs</code>；统一用引擎 <code>Center</code> 对象 + 纯判定函数</td><td>P0</td></tr>
+<tr><td><strong>ARCH-03</strong></td><td><code>engine.py:103-144</code>、<code>snapshot.py:17-52</code>、<code>level_chain.py:86-148</code>、<code>_work/make_struct_report.py:98-106</code></td><td>快照无 <code>upper</code>（CHK-024）；两条路径 1 vs 2（CHK-025）；覆盖到 8904 缺 45.1%（CHK-026）</td><td>审计模块兼任生产者；报告层二次拼装；upper 不在单一账本</td><td>demo 高一级图层、统计卡「高一级 2 / 走势段中枢 15」全不可核</td><td>引擎快照新增 <code>uppers</code>/<code>rung_centers</code>（真正的对象数组）；<code>level_chain</code> 只做校验不产对象；删除报告层二次拼装</td><td>P0</td></tr>
+<tr><td><strong>ARCH-04</strong></td><td><code>engine.py:103</code>、<code>signals.py</code>、<code>divergence_v9.py:723</code></td><td>无 <code>stateAt(cursor)</code> / <code>as_of</code>（CHK-051）；信号无 <code>state/invalidated_at</code>（CHK-050）；回放只能读全样本</td><td>引擎只有「重建到最后一根」与「全量 signals 列表」；状态机、事件日志缺位</td><td>回放/在线确认/回测全部可能引用未来；demo <code>conclusionAt</code> 只能自己过滤 → 泄漏</td><td><code>Snapshot</code> 带 <code>as_of_bar</code>；对象带 <code>born_at/confirmed_at/invalidated_at</code>；提供 <code>Engine.state_at(cursor)</code> 与 <code>Engine.events_since(cursor)</code>；见 §6 PR3</td><td>P0</td></tr>
+<tr><td><strong>ARCH-05</strong></td><td>交付包 / 仓库根</td><td><code>build_demo.py</code> 不在库（CHK-055）；demo 只交 html+json；<code>meta.engines</code> 自述「中枢改用 PivotBuilder，未使用 v9 build_centers」</td><td>演示构建是外挂脚本；系统能力与 demo 产物之间没有受测接口</td><td>无法复跑、无法回归、无法定位是引擎还是适配层错；本次 5 条误判正出在适配层</td><td><code>demo/build_demo.py</code> 入仓，只吃 <code>Snapshot</code> + 配置，产出 schema v2；CI 构建 demo；演示层禁止自算指标</td><td>P0</td></tr>
+<tr><td><strong>ARCH-06</strong></td><td><code>types.py:257/312/359</code>、<code>divergence_v9.py:38-41</code></td><td>级别字符串三套：<code>"1m"</code>（线段/中枢）、<code>"第1级"</code>（走势段）、<code>"SL2/SL3"</code>（v9）、口径为 <code>L1笔/L2线段/L3走势段/L4高一级</code>（CHK-035）</td><td>级别 = 周期（1m）、序号（第1级）、旧方言（SL）混用，无枚举与注册表</td><td>UI 文案、对象 ID、区间套、跨模块关联全部串位</td><td>定义 <code>Level = Enum("L1","L2","L3","L4")</code>；周期只作显示属性；旧字符串迁移表；对象 ID 前缀化</td><td>P1</td></tr>
+<tr><td><strong>ARCH-07</strong></td><td><code>config.py:52-190</code></td><td><code>ChanConfig</code> 无 <code>spec_version/schema_version</code>（CHK-058）；<code>config_hash</code> 只哈希参数</td><td>代码与口径文档两条版本线独立演进；v2.1 已改（禁 3+3、D1/D4、零宽允许），代码仍按旧方言</td><td>无法判断一份输出由哪版口径生成；旧产物混用</td><td>加 <code>spec_version="2.1"</code>；hash 包含版本；启动时校验；口径文档与代码同一变更单</td><td>P1</td></tr>
+<tr><td><strong>ARCH-08</strong></td><td><code>src/chanbei/*</code></td><td>12 个文件、2,892 行，0 处 import chanstruct（CHK-056）；README 称「相互独立」</td><td>系统内并存第二套结构/中枢/背驰实现（v8 监测内核）</td><td>维护双倍、口径分叉；任何修复要改两处；用户可能拿到不同结论</td><td>明确 chanbei 去留：要么归档到 <code>legacy/</code> 只读，要么改为消费 <code>chanstruct</code> 结构对象；禁止两套结构并行演进</td><td>P1</td></tr>
+</tbody></table></div>
+<h3>3.2 结构层（STR）</h3>
+<div class="tw"><table><thead><tr><th>ID</th><th>位置</th><th>现象与证据</th><th>根因</th><th>影响范围</th><th>修复要点</th><th>优先级</th></tr></thead><tbody>
+<tr><td><strong>STR-01</strong></td><td><code>segment.py:127-153</code>（<code>_drain</code> 138-139）</td><td>线段链 <strong>9 断链 / 7 同向相邻</strong>（CHK-010/011）；跳 1 笔后下一段起点与上一段终点差 1 笔价位，且奇偶翻转使方向相同</td><td><code>_leading_spike</code> 分支把首笔当「连接笔」直接 <code>cur_start += 1</code>，该笔既不属于前段也不属于后段；随后 <code>cur_start = k+1</code> 正常切段，链条断开</td><td>155 段中 9+7 处错位→169 个下游对象（中枢、走势段、信号、三类点）建立在错位链上；缺口区间（如 11706→11793 缺 87 根）</td><td>禁止丢弃：孤峰笔要么并入前段（延长前段并重算终点）、要么作为下一段起点（不增 1）；新增 Gate：<code>next.s1==prev.e1 &amp;&amp; next.sp==prev.ep &amp;&amp; next.dir!=prev.dir</code>，不满足即 <code>invalid</code> 阻断上游派生并写 <code>audit_events</code>；见 §6 PR1-1</td><td>P0</td></tr>
+<tr><td><strong>STR-02</strong></td><td><code>bi.py:178-227</code>（<code>_relink_prev_end/_repick_prev_start</code>）</td><td>14 笔 <code>confirmed_at &lt; end.extreme_src</code>（CHK-013）：如 bi104 <code>conf=1262</code> 而 end 在 1264</td><td>新笔成立时改上一笔 <code>end</code>，但不更新上一笔 <code>confirmed_at</code>（时间戳早于价格成立时点）</td><td>以 <code>confirmed_at</code> 判可见性的回放/在线信号会在端点发生前就用到它；事件时间线不可信</td><td>端点重锚时 <code>confirmed_at = max(old, new_end.confirm_bar)</code> 并记 <code>reconfirmed</code> 事件；或发散新版本对象（immutable event sourcing）</td><td>P0</td></tr>
+<tr><td><strong>STR-03</strong></td><td><code>rungs.py:44-111</code>（86-87）</td><td>16/16 非 tent 走势段 <code>confirmed_at=None</code>；<code>state="未确认"</code> 却有 9 个 <code>tentative=False</code>；17 段 <code>confirmed_at</code> 全 None（CHK-021/022）</td><td>确认语义两套：<code>tentative</code> 只看是否最后一段；<code>state</code> 由 <code>cut.status</code>（是否有中枢恰在切点封口）决定；<code>confirmed_at</code> 从不赋值</td><td>回放/排序/「已确认/未确认」文案全乱；下游用 <code>tentative</code> 过滤会放进 9 个实为未确认的段</td><td>单一状态源：<code>state = tentative/confirmed/invalid</code>；<code>confirmed_at</code> 取「使该段成立的那根 bar」（特征序列确认 bar）；<code>cut</code> 只作事件备注不影响确认</td><td>P1</td></tr>
+<tr><td><strong>STR-04</strong></td><td><code>engine.py:121-126</code></td><td>snapshot 把 tentative 的 <code>current()</code> 段拼进 <code>rung_segs</code> 重建走势段：last rung <code>seg_end=154 == len(confirmed segments)</code>（CHK-023）；pivots/trends/divergences 只由 confirmed 段生成</td><td>快照层把「未确认」对象喂给结构层，且不区分 confirmed/tentative 输入；两边看到的段集合不同</td><td>末段走势段/中枢/信号相互矛盾；任何 <code>as_of</code> 语义都错</td><td><code>snapshot()</code> 只读 confirmed 账本；tentative 单独放 <code>tentative: {bis, segs, rungs...}</code> 或 <code>state</code> 标记，<strong>绝不进入</strong> centers/trends/signals；见 §6 PR3-2</td><td>P0</td></tr>
+<tr><td><strong>STR-05</strong></td><td><code>rungs.py:185-225</code>（211-217）、<code>282-325</code>（318-321）</td><td>仍执行 3-3 机械分组（口径 v2.1 §4.4 明确停用）；<code>_normalize</code> 强制 <code>start=prev.end</code>、<code>i0=prev.i1+1</code>、按净价重写 <code>direction</code>，无 forced 标记/事件（CHK-059/061）</td><td>代码停留在 v2.0 之前方言；<code>_normalize</code> 用「后处理硬拼」保证外观连续，掩盖切点不在分型极值的问题</td><td>走势段切点非分型位置；Rung 边界与中枢边界无结构关系（CHK-030/031）；「看起来连续」但不可解释</td><td>删除 3-3 分支（只按特征序列分型 + 9 段升级仅作标注不改切点）；<code>_normalize</code> 禁止改方向/起点，违反即报错；见 §6 PR1-3</td><td>P0</td></tr>
+<tr><td><strong>STR-06</strong></td><td><code>level_chain.py:76-127</code></td><td><code>SegmentBuilder(ChanConfig(), "L2")</code> 忽略调用方配置（新 <code>ChanConfig()</code> 固定默认）；<code>_make_upper_bis</code> 把走势段当笔，<code>merged_span=seg_count</code>；只回 <code>upper_segs</code> 不回 <code>current()</code>；<code>invariants</code> 4 项写死 <code>ok: True</code>（CHK-053/054/025）</td><td>审计模块被当生产用；级别命名（L2）与语义错位；硬编码通过</td><td>demo 高一级覆盖缺 45.1%（CHK-026），且不同调用路径段数不同</td><td>新建 <code>higher_level.py</code>（或 <code>build_upper(rungs)</code>），配置显式传入、输出含 <code>tentative</code> 标记对象且来自同一账本；审计只校验，不产对象；删除硬编码 `ok</td><td>P1</td></tr>
+<tr><td><strong>STR-07</strong></td><td><code>types.py:298-342</code>、<code>pivot.py:13/165-181</code></td><td>Pivot 允许跨 rung（文档明说）；<code>zg/zd/gg/dd</code> 用 <code>_ext()</code> 原始 K 线极值，而 <code>evidence["g"/"d"]</code> 写线段端点价（CHK-032：P22 ZG 3891.11 vs 3890.72）；<code>_try_form:228</code> 拒绝 <code>zg==zd</code>（CHK-060）</td><td>价格口径双源（结构端点 vs 区间极值）没有分字段；零宽中枢按旧规则被跳过</td><td>中枢四值不可从自身证据复算；一字板/连续跳空丢中枢；demo detail 与线段层对不上</td><td>统一约定：<code>struct_hi/struct_lo</code>（端点价）与 <code>range_hi/range_lo</code>（区间极值）双字段显式命名；<code>zg/zd/gg/dd</code> 固定用其一并在 schema 注明；允许 <code>zd&lt;=zg</code> 标 <code>degen</code>；见 §6 PR1-4</td><td>P0</td></tr>
+</tbody></table></div>
+<h3>3.3 中枢 / 走势类型 / 级别（CTR）</h3>
+<div class="tw"><table><thead><tr><th>ID</th><th>位置</th><th>现象与证据</th><th>根因</th><th>影响范围</th><th>修复要点</th><th>优先级</th></tr></thead><tbody>
+<tr><td><strong>CTR-01</strong></td><td><code>pivot.py:13,94-131</code>、<code>rungs.py:44</code></td><td>11/26 中枢不属于任何单一走势段；9 个走势段切点切穿 8 个中枢（CHK-030/031）</td><td><code>PivotBuilder</code> 全局滑窗跨走势段（文档明示）；<code>RungBuilder</code> 只看线段特征序列，两者互不知情；v2.1 D1 要求中枢由同一走势段内同层构件组成</td><td>demo 中枢框与走势段紫框交叠；背驰/三类点引用跨段中枢无意义</td><td>单一构造顺序：先 Rung（分型切点）后在其内部用线段子序列重算 Center（或先 Center 再要求 Rung 边界对齐离开段）；加 Gate <code>for r in rungs: for c in centers: c within r</code>；见 §6 PR1-3/PR2</td><td>P0</td></tr>
+<tr><td><strong>CTR-02</strong></td><td><code>pivot.py:94-131</code>、<code>divergence_v9.py:733</code></td><td><code>leave_seg == third_point.seg</code> 25/25（CHK-033）；<code>leave_seg</code> 沿自身方向越界仅 1/25（CHK-034）</td><td>字段名 <code>leave_seg</code> 被 PivotBuilder 定义为「封口/三类点回抽段」，类型注释只写「离开段」；下游按字面当背驰离开段</td><td>demo 5/5 背驰 back 实为回抽段；引擎 divergence 的 28/35 trend 段也不在任何中枢离开段上（CHK-046）</td><td>拆字段：<code>depart_seg</code>（真正沿方向越界的离开段）、<code>seal_seg</code>（封口确认段，兼容别名 <code>leave_seg</code> 标 deprecated）、<code>third_point.seg</code>；所有下游改用 <code>depart_seg</code>；见 §6 PR2-1</td><td>P0</td></tr>
+<tr><td><strong>CTR-03</strong></td><td><code>trend.py:14-28</code>、<code>divergence_v9.py:568-607</code></td><td>25 对相邻中枢 ZD/ZG 分离 100%（13 上 12 下），但引擎 trends 26 条全单中枢（multi=0）；v9 relation 13 expand_up / 12 expand_down / 0 trend（CHK-047）</td><td>两套走势划分都用 <code>[DD,GG]</code> 判定分离（<code>_bands_overlap</code> / <code>center_relation</code>），口径 D4 要求 <strong><code>[ZD,ZG]</code> 分离且方向一致</strong>；GG/DD 因原始极值/延伸区间必然重叠</td><td>走势类型层实际不存在→一类点/趋势背驰全漏；demo「当前趋势 盘整」是假结论</td><td>按 D4 重写 TrendComposer：<code>sep_up = cur.zd &gt; prev.zg</code>, <code>sep_dn = cur.zg &lt; prev.zd</code>，方向一致成链，方向取进入段；重叠断开（扩张不进链）；无趋势不背驰</td><td>P0</td></tr>
+<tr><td><strong>CTR-04</strong></td><td><code>divergence_v9.py:466-565</code></td><td><code>build_centers</code> 产出 30 vs 26；先 <code>_departure()</code> 后 <code>_overlaps()</code>（L500-527）→ 段端点越界但整段仍在中枢内时被当离开，截断中枢 span</td><td>两套中枢算法；离开判据只看端点不看整段</td><td>中枢集合/编号/背驰样本全随实现漂移</td><td>删除 v9 <code>build_centers</code>；如保留做对照，把离开判据改为「整段在外（up: low&gt;zg / down: high&lt;zd）」再判；离开段与回抽段成对存储（<code>depart_seg</code> + <code>retest_seg</code>）</td><td>P0</td></tr>
+<tr><td><strong>CTR-05</strong></td><td><code>divergence_v9.py:664-692</code>、<code>pivot.py</code></td><td>力度定义与口径不一致：<code>weakened = r_amp&lt;=1-tol &amp;&amp; r_slope&lt;=1-tol</code>（tol=0.1，实际阈值 0.9）；<code>r_slope=(amp/bars)</code> 不是斜率；<code>r_area</code> 只算面积、<code>macd_half_ok=area*2&lt;area_ref</code>，<strong>DIF/DEA 未参与</strong></td><td>判定函数与规格各自演化；MACD 三条件（面积∧DIF∧DEA）被简化为一个面积 2 倍关系</td><td>结论阈值不可解释、随 tol 改一点就翻；「MACD 门」名义存在实际不参与确认</td><td>统一力度对象：<code>{r_amp, r_slope, r_area, r_dif, r_dea, tol, GateResult[]}</code>；阈值从 config 读且写入证据；DIF/DEA 用段端点同向极值比；见 §6 PR2-2</td><td>P0</td></tr>
+<tr><td><strong>CTR-06</strong></td><td><code>divergence_v9.py:756/786</code></td><td><code>state="CONFIRMED" if cb is not None</code>：<code>cb</code> 由段确认 bar 取 max 得到，几乎永不为 None；demo 4/5 <code>r_area&gt;1</code> 且 <code>macd_half_ok=false</code> 仍 CONFIRMED（CHK-042）</td><td>状态由「有没有确认 bar」决定，而不是由判定树门结果决定</td><td>「已确认」没有强度含义；4/5 信号不满足自身展示的 MACD 门</td><td><code>CONFIRMED</code> 只由 <code>all(必过门)</code> 生成；辅助指标单列 <code>diagnostics</code>；候选/确认分开；见 §6 PR2-2/3</td><td>P0</td></tr>
+<tr><td><strong>CTR-07</strong></td><td><code>divergence_v9.py:886-1001</code>、<code>tests/test_divergence_v9.py</code></td><td><code>assert_level_contract</code> 生产调用点 0（CHK-053）；<code>current_judgement</code> 未被引擎/快照调用；v9 自带另一套 <code>tag_rung_levels</code>/级别规则</td><td>契约只在测试里跑；「当下判定」是孤立函数，不在主链</td><td>级别契约实际不生效；当下结论与历史列表可互相矛盾（demo 的 status vs 5 条买点）</td><td>把 <code>assert_level_contract</code>/<code>tag_rung_levels</code> 纳入 <code>SnapshotBuilder</code> 的 Gate；<code>current_judgement</code> 合并进统一 <code>conclusion</code> 对象（当下/历史/失效三栏同源）</td><td>P1</td></tr>
+</tbody></table></div>
+<h3>3.4 背驰 / 买卖点 / 状态（SIG）</h3>
+<div class="tw"><table><thead><tr><th>ID</th><th>位置</th><th>现象与证据</th><th>根因</th><th>影响范围</th><th>修复要点</th><th>优先级</th></tr></thead><tbody>
+<tr><td><strong>SIG-01</strong></td><td><code>divergence_v9.py:723-802</code></td><td>demo 5/5「震荡买点」的 back 段不在其方向越过中枢边界（CHK-041）：C5 back 3866.87 &gt; ZG 3864.69；C9 +21.17；C16 +32.89；C21 +2.41；C24 +31.56；且 5/5 与三类点同段（CHK-044）</td><td>缺 B0–B3 结构门：未要求 <code>depart_seg</code> 是整段离开+同向+创段内新极值；未区分回抽段；与三类点无互斥</td><td>5 个“盘整背驰买点”全为误标，真实结构是三买；据此操作方向相反</td><td>加结构门：<code>B0 级别同、B1 depart_seg 方向一致且整段越界（up: low&gt;zg 且 end&gt;zg；down: high&lt;zd 且 end&lt;zd）、B2 创新极值且非回抽段、B3 与第三类点同一结构只出三类点</code>；不过门输出 <code>NO_DIV</code> 不计信号；见 §6 PR2-1</td><td>P0</td></tr>
+<tr><td><strong>SIG-02</strong></td><td><code>divergence.py:142-159</code></td><td>引擎 trend 背驰仅 7/35 的 <code>seg</code> 是某中枢的离开段（CHK-046）；27 条 quasi 几乎凭「往前两段同向」生成</td><td><code>_reference</code> 取 <code>prev_pivots[-1]</code> 之后任意段 + <code>p_prev2.seg_end+1</code>，无位置/方向/越界校验</td><td>45 个信号（20 卖1、15 买1、5 卖2、5 买2）几乎全是噪声；回测/统计失真</td><td>同上统一结构门；删除 quasi 或仅保留为诊断不入信号；删除 <code>_reference</code> 的「最近同向段」启发式</td><td>P0</td></tr>
+<tr><td><strong>SIG-03</strong></td><td><code>signals.py:160-217</code>、<code>engine.py:66-89</code></td><td>三类点 25 个，引擎输出 <code>buy3+sell3 = 0</code>（CHK-045）</td><td><code>_on_segment</code> 只在本次 <code>changed</code> 里找 <code>state=="newborn"</code>；延迟 <code>_link_previous</code> 把 <code>prev</code> 改为 newborn 时只返回新中枢，<code>prev</code> 永不触发；若触发，<code>signals.py:165</code> 用 <code>seg.start.extreme_src</code> 作图/价定位（价格取 third.price），时间与价位错位</td><td>系统自身信号层丢掉全部三买三卖；下游只能直接读 pivot.evidence（demo 正是如此），绕过信号状态机</td><td><code>PivotBuilder.feed</code> 返回<strong>所有状态迁移事件</strong> <code>[(pivot, old_state, new_state, at_bar)]</code>（含延迟 link）；或 <code>_on_segment</code> 做全量状态快照 diff；信号锚点取 <code>third_point["src"]/price</code>；见 §6 PR2-4</td><td>P0</td></tr>
+<tr><td><strong>SIG-04</strong></td><td><code>divergence_v9.py:763-768</code>、<code>signals.py</code>、<code>types.py:429</code></td><td>失效价只写成字符串；demo 5/5 在 <code>verdict1</code> 后 42–1823 根内跌破失效价仍 <code>CONFIRMED</code>（CHK-043：D5 42 根、D4 56 根、D1 197 根、D2 505 根、D3 1823 根）</td><td>没有状态机、没有持久化/重算失效；Signal 无 <code>state/invalidated_at</code>（CHK-050）</td><td>所有「已确认」信号长期有效，页面无法显示失效；统计胜率被系统性高估</td><td>新增 <code>SignalState</code> 枚举与 <code>invalidation: {price, dir, bar}</code>；每次 <code>update(bar)</code> 用当根 high/low 检查并迁移（CONFIRMED→INVALIDATED），写事件；<code>stateAt</code> 可回放；见 §6 PR3-1</td><td>P0</td></tr>
+<tr><td><strong>SIG-05</strong></td><td><code>signals.py:160-217</code></td><td>即使修好事件通道，<code>on_pivot_newborn</code> 仍用 <code>seg.start.extreme_src</code> 作为信号 bar/time（价却用 third_price）</td><td>锚点字段取错：三类点信号应在回抽段终点（third_point.src）</td><td>信号时间/价格不一致，回放会提前一个段；与 TP 表对不上</td><td>锚点统一 <code>third_point["src"]</code>（并校验等于 <code>depart</code> 后回抽段终点）；补测试：<code>sig.bar_index == tp.src and sig.price == tp.price</code></td><td>P0</td></tr>
+<tr><td><strong>SIG-06</strong></td><td><code>engine.py:92-101</code>、<code>snapshot.py:37-52</code></td><td>快照 <code>signals</code> 只有 45 个，和 demo 25 TP/5 买点无交集；<code>snapshot.divergences</code> 混合 trend/consolidation/quasi 74 条无 state</td><td>引擎输出对象与 demo 展示对象是两套模型，无公共 schema；<code>Divergence</code> 无 <code>bar/confirmed_at/state</code></td><td>任何下游（页面、报告、告警）都要重新实现语义 → 又造一个真相源</td><td>定义统一 <code>Signal</code>/<code>Divergence</code> schema v2（含 type/state/gates/structure refs/anchors）；引擎快照直接产出 demo 所需对象，前端不再算业务</td><td>P0</td></tr>
+<tr><td><strong>SIG-07</strong></td><td><code>divergence_v9.py:723-802</code></td><td><code>detect_divergences</code> 对每个有 <code>leave_seg</code> 的中枢各产出候选（「每枢必产」），后文再靠 force 是否弱筛；demo 25 中枢→多个候选→5 条</td><td>判定顺序错：先候选后门控而不是「先结构门再力度」；候选集合未按级别/趋势分组</td><td>候选爆炸/漏判并存；与「趋势背驰只在趋势中」矛盾</td><td>按判定树重排：结构门 → 级别 → 趋势/盘整分类 → 力度（多指标门）→ 状态；每步写 <code>reasons</code>；见 §6 PR2-2</td><td>P0</td></tr>
+</tbody></table></div>
+<h3>3.5 状态 / 回放 / 接口（STA）</h3>
+<div class="tw"><table><thead><tr><th>ID</th><th>位置</th><th>现象与证据</th><th>根因</th><th>影响范围</th><th>修复要点</th><th>优先级</th></tr></thead><tbody>
+<tr><td><strong>STA-01</strong></td><td><code>engine.py:92-144</code>、<code>snapshot.py</code></td><td>无 <code>as_of_bar</code>/<code>cursor</code>；<code>state_at</code> 不存在（CHK-051）；快照含全样本 bars（14.7MB state）</td><td>引擎只设计「最终快照」，没有时点视图/事件流</td><td>回放只能读取全样本字段（上一轮实测泄漏 1911 根）；在线逐根确认无法保证与回放一致</td><td>新建 <code>stateAt(cursor)</code>：从事件日志重建或前缀重算（结果必须一致）；快照带 <code>as_of_bar</code>；对象字段按 <code>confirmed_at&lt;=cursor</code> 截断；bars 默认不随快照导出；见 §6 PR3</td><td>P0</td></tr>
+<tr><td><strong>STA-02</strong></td><td><code>engine.py:146-179</code></td><td><code>state_dict</code> 同时存 bars + snapshot（14.7MB），<code>load_state</code> 忽略 snapshot、重放 16320 根（1.44s）（CHK-052）</td><td>持久化格式与恢复路径不一致；snapshot 只是附带</td><td>实盘/扫描重启成本高；恢复结果与保存快照是否一致无测试</td><td><code>state_dict</code> 只存 <code>events + config + watermark</code> 或 <code>snapshot(serialized) + active state</code>；<code>load_state</code> O(1) 恢复并校验 hash；加往返测试（状态等价+耗时上限）</td><td>P1</td></tr>
+<tr><td><strong>STA-03</strong></td><td><code>rungs.py:86-87</code>、<code>pivot.py</code>、<code>levels</code></td><td>同一快照内：rungs 混入 tentative 段；pivots 只 confirmed；<code>trends/divergences</code> 由 confirmed 增量生成；<code>rung.state</code> 两套确认</td><td>各层各自定义 confirmed/tentative，没有统一 <code>ObjectState</code></td><td>跨层 join（中枢↔走势段↔信号）在边界处错位；前端无法统一「哪些能显示」</td><td>统一 <code>status ∈ {tentative, confirmed, invalidated}</code> + <code>confirmed_at</code>（bar）；所有派生只能消费 <code>confirmed</code>；<code>tentative</code> 单独视图</td><td>P1</td></tr>
+<tr><td><strong>STA-04</strong></td><td><code>cli.py:16-27,56</code></td><td><code>chanstruct run --out x.html</code> 只写 JSON（CHK-057）；help 写「快照/HTML」</td><td>CLI 文档与实现漂移，无输出格式分支</td><td>用户按文档生成 HTML 得到 JSON；交付链断</td><td><code>--format json/html/both</code> 或恢复文档；HTML 由演示模板生成；加 CLI 快检测试</td><td>P2</td></tr>
+</tbody></table></div>
+<h3>3.6 质量 / 测试 / 口径治理（ENG）</h3>
+<div class="tw"><table><thead><tr><th>ID</th><th>位置</th><th>现象与证据</th><th>根因</th><th>影响范围</th><th>修复要点</th><th>优先级</th></tr></thead><tbody>
+<tr><td><strong>ENG-01</strong></td><td><code>tests/test_rungs.py:95-96</code>、<code>test_pivot.py:69</code>、<code>test_divergence_v9.py</code></td><td>89 passed，但断言把「中枢横跨走势段」「leave_seg=封口段」「v9 每枢必产」等旧/错行为锁成基准（CHK-062）；无真实数据链不变量测试</td><td>测试=手绘旧结果快照，不是不变量；口径升级未同步重定基线</td><td>修复必破坏现有测试→团队倾向不改；绿测试掩盖 36 项系统缺陷</td><td>分两层：<code>tests/invariants/</code>（链连续/包含/嵌套/状态因果，永不锁死数值）+ <code>tests/golden/</code>（带 <code>spec_version</code>，允许重定但要评审）；先加不变量测试再改结构</td><td>P0</td></tr>
+<tr><td><strong>ENG-02</strong></td><td><code>engine.py</code>、<code>pivot.py</code>、<code>rungs.py</code>、<code>segment.py</code></td><td>生产路径无 Gate/断言（CHK-053）；<code>level_chain</code> 4 个 invariants 硬编码 <code>ok: True</code>（CHK-054）；<code>rungs._normalize</code> 静默改方向（CHK-061）</td><td>没有 <code>gates.py</code>；校验只写在报告/测试；失败静默或抛异常但无法阻止下游</td><td>断链/切穿/丢信号一路带到页面；审计数字不可信（假 PASS）</td><td>新增 <code>chanstruct/gates.py</code>：每层产出后校验不变量，失败将对象置 <code>invalid</code> + 写 <code>audit_events</code>，并阻断上层派生；所有统计从对象实时计算；CI 强制</td><td>P0</td></tr>
+<tr><td><strong>ENG-03</strong></td><td><code>docs/MANIFEST.md</code>、<code>docs/handover_20261215.md</code>、仓库根</td><td>文档记录 89 passed、统计基线、upper=2、rung_centers=15；但库内无 build_demo、无 <code>_archive</code>、MANIFEST 标「产物不入库」；handover D1–D9 已自知缺陷未修</td><td>交付物与生成脚本分离、文档=一次性交接快照</td><td>新接手者按文档复现会得到不一致数字（upper 1 vs 2）；缺陷被当「已知待办」长期存在</td><td>文档自动生成（统计由脚本写入）；handover 缺陷逐条转 issue + CHK 回归；MANIFEST 增 demo 构建与 manifest.json 校验</td><td>P1</td></tr>
+<tr><td><strong>ENG-04</strong></td><td><code>_work/make_struct_report.py</code>、<code>_work/struct_template.html</code></td><td>报告脚本自己拼装 upper/统计，生产与展示两套代码；demo 又复制一份（库外）</td><td>缺少「快照→展示」单一渲染入口；每个报告/演示各写一层拼装</td><td>同一数据多页不同数字；修引擎需改 N 处</td><td><code>build_view(snapshot, view_spec)</code> 统一投影；demo/报告/HTML 只调它；页面零业务计算</td><td>P1</td></tr>
+<tr><td><strong>ENG-05</strong></td><td><code>docs/handover_20261215.md:86-100</code>（D5–D9）</td><td>已知但未修：<code>divergence_v9</code> 自建结构（D5）、先判离开（D6）、中枢两套口径（D7）、走势段长度倍差 33.34（D8）、单段 233 笔/2683 根（D9）</td><td>历史遗留+口径变更未清理</td><td>本次 demo 的 5 条误判、断链、巨段全部可在 D1–D9 找到影子</td><td>纳入 PR1/PR2 一并处理；D8/D9 用「长段审计」标 review 而非静默；见 §5/§6</td><td>P0/P1</td></tr>
+</tbody></table></div>
+<hr>
+<h2>4. 根因分析（为什么不是零散 bug）</h2>
+<h3>R1 单一真相源缺位（架构性）</h3>
+<p>同一语义存在 2–4 份实现：中枢（PivotBuilder / v9.build_centers / level_chain 三元素 / 报告层）、背驰（engine.divergence / v9 / chanbei / 库外适配）、走势类型（trend.decompose / v9.build_trends）。每个实现都「自洽」且有测试，但彼此没有契约；demo 只是恰好选择了几种组合。<strong>任何逐点修复都会被另外两套实现重新引入</strong>。→ ARCH-01/02/03、CTR-03/04、SIG-01/02/06。</p>
+<h3>R2 数据模型字段语义重载（最直接的 demo 误判源）</h3>
+<ul>
+<li><code>Pivot.leave_seg</code> 注释写「离开段」，实际是<strong>封口段/三类点回抽段</strong>（tests 锁定；<code>leave_seg==tp.seg</code> 25/25；沿自身方向越界 1/25）。</li>
+<li><code>Part.high/low</code>（<code>part_from_segment</code> 用 <code>_extent</code> 原始 K 线区间）与 <code>start_px/end_px</code>（分型端点）是两套价；<code>Pivot.zg/zd</code> 用区间极值，<code>evidence.g/d</code> 用端点价。</li>
+<li><code>level</code> 同一概念三种字符串。</li>
+</ul>
+<p>字段无 schema/无单位/无来源声明，下游按名字直觉使用 → 系统级误用。→ CTR-01/02/05、STR-07、ARCH-06。</p>
+<h3>R3 审计层兼任生产 + 快照残缺</h3>
+<p><code>level_chain</code>（自称审计）产出 upper 与 rung_centers；报告脚本再次拼装；<code>StructureSnapshot</code> 没有 upper；demo 只能在库外重建一条链。<strong>系统能力不完整，演示必须外挂；外挂层不受测试，于是出现 demo 独有错误。</strong> → ARCH-03/05、STR-06、ENG-04。</p>
+<h3>R4 状态机与事件缺位</h3>
+<p>系统只有「对象当前状态」，没有「何时变成该状态」的事件；<code>PivotBuilder.feed</code> 只返回部分变更（延迟 link 的 prev 不返回 → 三买信号永不发）；信号/背驰无失效迁移；<code>confirmed_at</code> 可能在端点被改写后失真；<code>Engine</code> 无 <code>as_of</code>。回放只能看全样本。→ STA-01/02/03、SIG-03/04/05、STR-02/03。</p>
+<h3>R5 规则版本与测试基线双冻结</h3>
+<p>口径 v2.1 已改（D1 同段、D4 ZD/ZG、禁 3-3、允许零宽、端点由分型），代码仍按旧方言（跨段中枢、GG/DD 趋势、3-3、<code>zg&gt;zd</code>）；更糟的是 tests 反向锁定旧行为（<code>test_rungs.py:95</code> 断跨段、<code>test_pivot.py:69</code> 锁封口语义）。<code>config_hash</code> 不含口径版本，旧产物无法识别。→ CTR-01/03、STR-05/07、ARCH-07、ENG-01。</p>
+<h3>R6 无门禁 + 静默修复</h3>
+<p>断链靠 <code>cur_start+=1</code> 跳笔、走势段靠 <code>_normalize</code> 强拼、走势段 rep 靠硬编码 <code>ok: True</code>、候选靠 force 弱就当确认。系统缺少「不变量失败必须阻断」的机制，错误不暴露直到页面。→ STR-01/05、ENG-02、CTR-07。</p>
+<h3>R7 交付/接口契约缺失</h3>
+<p><code>build_demo.py</code> 不在库；CLI 文档写 HTML 实际 JSON；无 manifest/health 实算；演示层自己算 <code>verdict/lag/s5/v5</code> 与 <code>conclusionAt</code>（未来函数）。→ ARCH-05、STA-04、SIG-06。</p>
+<hr>
+<h2>5. 目标架构与契约（系统能力 = demo 表现）</h2>
+<h3>5.1 单一主链（目标）</h3>
+<pre class="code"><code>L0  DataStore(1m bars, volume, manifest)        ← 唯一原始流；周期聚合仅视图
+        │
+L1  StructureCore（纯函数，无 IO/无 UI）
+    inclusion → fractal → bi → segment ──[Gate G1 链连续/不破起点/端点分型]──►
+    rung(特征序列分型, 无3-3) ──[Gate G2 首尾相连/方向交替/覆盖]──►
+    center(先 rung 后段内重算; depart/seal/third 三字段) ──[Gate G3 center⊆rung, 四值单源]──►
+    upper(同一 Builder) ──[Gate G4 覆盖到最后 rung]──►
+        │ 每个对象：{id, level:L1-L4, born_bar, confirmed_bar, state, parent_id, children, evidence}
+        ▼
+L2  SignalCore（唯一判定树）
+    TrendComposer(D4: ZD/ZG) → 结构门 B0–B3 → 力度门(amp/slope/area/DIF/DEA) → 分类
+    → 互斥去重(一类&gt;二类&gt;三类&gt;盘整) → 状态机(CANDIDATE/CONFIRMED/INVALIDATED/EXPIRED)
+        │ Signal/Divergence: 带 gates[]、invalidation、same_structure_as、anchor_bar
+        ▼
+L3  Snapshot/Replay
+    Analyzer.state_at(cursor) / events_since(cursor)；as_of_bar；confirmed-only 视图 + tentative 视图
+        │ schema v2（JSON Schema 文件入库 + manifest{spec_version,config_hash,bars_sha256,...}）
+        ▼
+L4  Presentation
+    build_view(snapshot, spec) → demo / 报告 / 告警 共用；前端只渲染，零业务计算</code></pre>
+<h3>5.2 Schema v2 核心对象（草案，需入 <code>schema/chanops_v2.schema.json</code>）</h3>
+<pre class="code"><code>{
+  &quot;meta&quot;: {&quot;schema_version&quot;: &quot;2.0&quot;, &quot;spec_version&quot;: &quot;2.1&quot;, &quot;config_hash&quot;: &quot;...&quot;, &quot;symbol&quot;: &quot;sh000001&quot;,
+           &quot;bars_sha256&quot;: &quot;...&quot;, &quot;bar_count&quot;: 16320, &quot;as_of_bar&quot;: 16319, &quot;generated_at&quot;: &quot;...&quot;},
+  &quot;levels&quot;: {&quot;L1&quot;: &quot;笔&quot;, &quot;L2&quot;: &quot;线段&quot;, &quot;L3&quot;: &quot;走势段&quot;, &quot;L4&quot;: &quot;高一级走势段&quot;},
+  &quot;objects&quot;: {
+    &quot;bis&quot;: [], &quot;segments&quot;: [], &quot;rungs&quot;: [], &quot;uppers&quot;: [],
+    &quot;centers&quot;: [{
+      &quot;id&quot;: &quot;L3-C05&quot;, &quot;level&quot;: &quot;L3&quot;, &quot;parent_rung&quot;: &quot;L3-W03&quot;,
+      &quot;units&quot;: [&quot;L2-S27&quot;, &quot;...&quot;], &quot;seg_start&quot;: 27, &quot;seg_end&quot;: 31,
+      &quot;zd&quot;: 3853.74, &quot;zg&quot;: 3864.69, &quot;gg&quot;: 3882.67, &quot;dd&quot;: 3838.65,
+      &quot;price_basis&quot;: &quot;range_extreme&quot;,           // 明确四值取原始区间极值还是端点价
+      &quot;struct_hi&quot;: 3882.67, &quot;struct_lo&quot;: 3838.65, &quot;range_hi&quot;: 3882.67, &quot;range_lo&quot;: 3838.65,
+      &quot;enter_seg&quot;: 26, &quot;depart_seg&quot;: 31, &quot;seal_seg&quot;: 32,
+      &quot;third_point&quot;: {&quot;kind&quot;: &quot;buy3&quot;, &quot;seg&quot;: 32, &quot;bar&quot;: 3032, &quot;price&quot;: 3866.87,
+                      &quot;edge&quot;: 3864.69, &quot;gap&quot;: 2.18, &quot;gap_atr&quot;: 0.4, &quot;state&quot;: &quot;CONFIRMED&quot;,
+                      &quot;confirm_bar&quot;: 3071},
+      &quot;state&quot;: &quot;CONFIRMED&quot;, &quot;born_bar&quot;: 2992, &quot;confirmed_bar&quot;: 3032
+    }]
+  },
+  &quot;signals&quot;: [{
+    &quot;id&quot;: &quot;L3-SG-0007&quot;, &quot;type&quot;: &quot;THIRD&quot;,          // FIRST/QUASI_FIRST/SECOND/THIRD/PAN_DIVERGENCE
+    &quot;direction&quot;: &quot;up&quot;, &quot;anchor_bar&quot;: 3032, &quot;price&quot;: 3866.87,
+    &quot;structure&quot;: {&quot;center&quot;: &quot;L3-C05&quot;, &quot;depart_seg&quot;: &quot;L2-S31&quot;, &quot;retest_seg&quot;: &quot;L2-S32&quot;},
+    &quot;gates&quot;: [{&quot;name&quot;: &quot;B1_depart_outside&quot;, &quot;ok&quot;: true}, {&quot;name&quot;: &quot;MACD_area&quot;, &quot;ok&quot;: false, &quot;role&quot;: &quot;diagnostic&quot;}],
+    &quot;force&quot;: {&quot;r_amp&quot;: 0.42, &quot;r_slope&quot;: 0.87, &quot;r_area&quot;: 1.27, &quot;r_dif&quot;: 0.9, &quot;r_dea&quot;: 0.8},
+    &quot;state&quot;: &quot;INVALIDATED&quot;, &quot;state_history&quot;: [
+      {&quot;state&quot;: &quot;CANDIDATE&quot;, &quot;bar&quot;: 3032}, {&quot;state&quot;: &quot;CONFIRMED&quot;, &quot;bar&quot;: 3071},
+      {&quot;state&quot;: &quot;INVALIDATED&quot;, &quot;bar&quot;: 3268, &quot;price&quot;: 3865.0}],
+    &quot;invalidation&quot;: {&quot;price&quot;: 3866.87, &quot;dir&quot;: &quot;below&quot;},
+    &quot;same_structure_as&quot;: [&quot;L3-TP-0005&quot;]
+  }],
+  &quot;tentative&quot;: {&quot;bis&quot;: [], &quot;segments&quot;: [], &quot;rungs&quot;: [], &quot;uppers&quot;: []},
+  &quot;audit&quot;: {&quot;events&quot;: [{&quot;code&quot;: &quot;G2_RUNG_GAP&quot;, &quot;level&quot;: &quot;L3&quot;, &quot;object&quot;: &quot;L3-W07&quot;, &quot;bar&quot;: 4500, &quot;action&quot;: &quot;blocked&quot;}]},
+  &quot;coverage&quot;: {&quot;from_bar&quot;: 0, &quot;to_bar&quot;: 16319, &quot;layers&quot;: {&quot;L1&quot;: [0, 16319], &quot;L2&quot;: [0, 16319], &quot;L3&quot;: [0, 16231], &quot;L4&quot;: [0, 16319]}}
+}</code></pre>
+<h3>5.3 关键接口（替换现有含糊接口）</h3>
+<pre class="code"><code># chanstruct/gates.py
+def verify_object(obj, cfg) -&gt; list[AuditEvent]: ...      # 失败→obj.state=&quot;invalid&quot;，上层不得消费
+def verify_snapshot(snap) -&gt; GateReport: ...             # 全局：链/嵌套/覆盖/时间，任何 FAIL 构建失败（--allow-invalid 仅调试）
+
+# chanstruct/engine.py
+class ChanEngine:
+    def state_at(self, cursor: int) -&gt; StructureSnapshot: ...   # 只含 confirmed_at&lt;=cursor 的对象与当时字段
+    def events_since(self, cursor: int) -&gt; list[Event]: ...
+    def snapshot(self, as_of: int | None = None) -&gt; StructureSnapshot: ...
+
+# chanstruct/analysis.py（唯一信号入口）
+def analyze(snap: StructureSnapshot, cfg: ChanConfig) -&gt; AnalysisResult: ...  # centers/trends/divergences/signals/audit</code></pre>
+<hr>
+<h2>6. 具体修复内容（按 PR 拆，可逐步合并）</h2>
+<blockquote><p>原则：<strong>先立不变量与门禁，再改结构算法；每次只让一个真相源存活。</strong> 不推荐一次性大爆炸重写。每个 PR 必须带「修复前后 CHK 结果」与新增测试。</p></blockquote>
+<h3>PR0（0.5 天）冻结口径与基线</h3>
+<ul>
+<li>新增 <code>src/chanstruct/spec.py</code>：<code>SPEC_VERSION="2.1"</code>、<code>Level</code> 枚举、级别/字段术语注册表（<code>LEVEL_ALIAS={"SL2":"L2","第1级":"L3","1m(level)":"L2"}</code>）。</li>
+<li><code>ChanConfig</code> 增 <code>spec_version: str = "2.1"</code> 并进 <code>hash</code>；旧 config 文件缺字段时报错/迁移。</li>
+<li>产出「口径争议单」：§10 的 7 项必须先由口径 owner 签字（尤其 D1 同段、leave/depart 拆分、是否保留 3-3 诊断）。</li>
+<li>验收：<code>system_audit.py</code> CHK-058 PASS；文档写明每个字段唯一价源。</li>
+</ul>
+<h3>PR1（3–4 天）结构底座：链连续、嵌套、单源</h3>
+<p><strong>PR1-1 <code>segment.py</code> 不再丢笔（修 STR-01/CHK-010/011）</strong></p>
+<p>现状（L127-150）：</p>
+<pre class="code"><code>found = self._find_end()
+if found is None:
+    ...
+    if ... and self._leading_spike(self.cur_start, up):
+        self.cur_start += 1          # ← 丢掉首笔且不归属任何段
+        continue</code></pre>
+<p>改为两种合法出口之一：</p>
+<pre class="code"><code>if found is None:
+    up = self.cur_dir == &quot;up&quot;
+    if self._leading_spike(self.cur_start, up):
+        # 方案 A：连接笔归属于本段——起点回退 1 笔，使段从孤峰前的反向笔起算
+        if self.cur_start &gt; 0:
+            self.cur_start -= 1
+            self.cur_dir = self.bis[self.cur_start].direction
+            continue
+        # 方案 B（不推荐）：输出 Segment(state=&quot;unresolved&quot;, coverage=[s,k]) 并阻断上层
+    break</code></pre>
+<p>关键：无论选 A/B，必须满足<strong>覆盖不丢笔</strong>（<code>seg[i].bi_start == seg[i-1].bi_end+1</code>）。同时 <code>_make</code> 后加 Gate：</p>
+<pre class="code"><code>assert prev is None or (seg.bi_start == prev.bi_end + 1
+      and seg.start.price == prev.end.price and seg.direction != prev.direction)</code></pre>
+<p>测试：<code>test_segment_chain_invariants</code> 对 sh000001 + 3 个别的 CSV 全量断言 breaks=0/same=0；对「删掉 1 根 K 线」「复制 1 根 K 线」「跳空开盘」fuzz 100 组断言同不变量；<code>system_audit</code> CHK-010/011 PASS。</p>
+<p><strong>PR1-2 <code>bi.py</code> 时间戳一致（修 STR-02/CHK-013）</strong></p>
+<p><code>_relink_prev_end</code>、<code>_repick_prev_start</code> 每处改端点后同步：</p>
+<pre class="code"><code>bi.confirmed_at = max(bi.confirmed_at or 0, new_fx.confirmed_at or new_fx.born_at)</code></pre>
+<p>并写 <code>events.append({"code":"BI_ENDPOINT_MOVED",...})</code>；属性测试断言所有笔/段 <code>confirmed_at &gt;= end.extreme_src</code>（CHK-013/014）。</p>
+<p><strong>PR1-3 <code>rungs.py</code> 回到口径 v2.1（修 STR-03/05、CTR-01/CHK-021/022/030/031/059/061）</strong></p>
+<ul>
+<li>删除 <code>_split_pivots</code> 的 3-3 分组段（L211-219）与 <code>_split_by_pivot_core</code> 的强制三切；9 段升级只作为 <code>evidence.lv_up=True</code> 标注，不改切点（口径 §4.4）。</li>
+<li>删除 <code>_normalize</code> 的方向重写（L321）与 <code>start/i0</code> 强制覆盖（L318-319）；切点只能来自特征序列分型极值；尾段覆盖不足一段→保留未覆盖区间并写 <code>audit_event</code>，不得并入前段。</li>
+<li>单一状态：<code>tentative = (缺口尚未确认)</code>；<code>confirmed_at</code> 从特征序列确认 bar 取；<code>cut</code> 仅备注三类点事件。</li>
+<li>与 PR2 的 Center 重算顺序配套：Rung 先切，中心后算（见 PR1-4）。</li>
+</ul>
+<p><strong>PR1-4 <code>pivot.py</code> 字段/价源/位置（修 CTR-01/02、STR-07/CHK-030/031/032/034/060）</strong></p>
+<ul>
+<li>拆分字段（保留 <code>leave_seg</code> 只读兼容 = <code>seal_seg</code>）：</li>
+</ul>
+<pre class="code"><code>@dataclass
+class Pivot:
+    ...
+    depart_seg: Optional[int] = None   # 真正离开段：与 cdir 同向、整段越界、创新极值
+    seal_seg: Optional[int] = None     # 封口/回抽确认段（原 leave_seg）
+    third_seg: Optional[int] = None    # 三类点回抽段（== seal_seg）
+    price_basis: str = &quot;range_extreme&quot;
+    struct_hi: float = 0.0; struct_lo: float = 0.0
+    range_hi: float = 0.0; range_lo: float = 0.0</code></pre>
+<ul>
+<li><code>_on_close</code>：<code>depart_seg</code> 由「中枢内最后一段向外推进且整段越过边界」的段确定；<code>seal_seg = idx</code>；<code>third_point.seg = idx</code>。若找不到合法 <code>depart_seg</code>（如首段即越界），标 <code>unresolved</code> 而不是拿回抽段顶替。</li>
+<li><code>_ext</code> 原始极值与 <code>struct</code> 端点价分别写入两套字段；<code>zg/zd/gg/dd</code> 默认用 <code>range_*</code>，<code>evidence.g/d</code> 同步改存 <code>range</code> 值（或删掉，改从字段实时算），杜绝 CHK-032 双源。</li>
+<li><code>_try_form</code>：<code>if (zg &gt; zd or (allow_degen and zg == zd)) and ...</code>，<code>zg==zd</code> 打 <code>degen</code> 标记（CHK-060）。</li>
+<li>位置约束：<code>PivotBuilder.rebuild(segments, rungs)</code>（或在 engine 中按 rung 分段传入 segment 切片），保证 <code>center ⊂ rung</code>；若口径 owner 决定不做同段约束（保留跨段），则必须改口径 D1 与本方案，不允许「代码一个口径、文档另一个」（见 §10 待裁定 A1）。</li>
+</ul>
+<p><strong>PR1-5 <code>upper</code> 单 Builder（修 ARCH-03/STR-06/CHK-024/025/026）</strong></p>
+<ul>
+<li>新建 <code>src/chanstruct/upper.py::build_upper(rungs, cfg, bars)</code>：返回 <code>(confirmed_uppers, tentative_upper)</code>，覆盖到最后一个 rung；如特征序列无法成段，输出 <code>unresolved_tail=[from_bar,to_bar]</code> 并写 audit，不再返回只有 1 段或半段。</li>
+<li><code>StructureSnapshot</code> 添加 <code>uppers</code>、<code>tentative.uppers</code>、<code>rung_centers</code>；<code>level_chain</code> 只做 verify（删除生产返回值/硬编码 ok）。</li>
+<li>报告脚本/demo 删除自己的 <code>_make_upper_bis</code>。</li>
+</ul>
+<p><strong>PR1 验收</strong>：新增 <code>tests/invariants/test_chain.py</code>（段/走势段链、覆盖、中心嵌套、价源一致）；<code>system_audit</code> 目标：CHK-010/011/013/021/022/023/024/025/026/030/031/032/034/059/060/061 PASS（结构相关全绿）。<strong>预期旧 <code>test_rungs.py::test_pivots_single_owner...</code>/<code>test_rungs_cover...</code> 中跨段断言会失败 → 按 ENG-01 走「重定基线」流程，不得为保绿而回退代码。</strong></p>
+<h3>PR2（3–4 天）背驰/买卖点收口：唯一判定树 + 状态机</h3>
+<p><strong>PR2-1 唯一入口 <code>analysis.py</code>，删/归档重复实现（修 ARCH-01/02、CTR-02/04、SIG-01/02）</strong></p>
+<ul>
+<li>以 v9 判定逻辑为基础但<strong>删除其自建结构</strong>：<code>build_centers/build_trends/build_kline_moves/build_upper_rungs</code> 移入 <code>legacy/</code>（只读保留，禁止 import）。<code>divergence.py</code>、<code>signals.py</code>、<code>chanbei</code> 同样明确去留（见 A6）。</li>
+<li><code>Center</code> 改由 PR1-4 的 PivotBuilder 产物提供（<code>depart_seg/seal_seg/zd/zg/gg/dd/...</code>）。</li>
+<li>判定树（固定顺序，写 <code>decision_path</code> 到证据）：</li>
+</ul>
+<ol>
+<li><code>D1 同级别同段</code>：center/units 来自同一 rung、同层；</li>
+<li><code>D2 方向</code>：cdir = 进入段方向；<code>depart_seg.direction == cdir</code> 且 <code>depart_seg</code> 整段越界、创段内新极值（向下 <code>low &lt; zd</code> 且 <code>end &lt; zd</code>，向上对称）；否则 <code>NO_DIV</code>；</li>
+<li><code>D3 趋势/盘整</code>：按 D4 ZD/ZG 链判定（CTR-03）；趋势背驰才有 FIRST 类；盘整背驰出 <code>PAN_DIVERGENCE</code> 并显式标「类一买、只保证回中枢、强度弱」；反向离开按 §7.4 单列 <code>PAN_REVERSE</code>；</li>
+<li><code>D4 力度门</code>：<code>r_amp &lt; 1</code>、<code>r_slope &lt; 1</code>、<code>r_area &lt; 1</code>、<code>r_dif &lt; 1</code>、<code>r_dea &lt; 1</code>，每个门输出 <code>{value, threshold, role: required|diagnostic, ok}</code>；最终 <code>confidence</code> 由通过门数生成，不再先定 <code>CONFIRMED</code> 后补证据（CTR-05/06）；</li>
+<li><code>D5 锚点</code>：<code>position_bar=depart_seg.end</code>，<code>verdict_bar</code>=全部必过门可计算的最晚 bar；<code>lag=verdict-position</code>；</li>
+<li><code>D6 互斥</code>：同一 <code>depart_seg + endpoint</code> 只能一个主类型（FIRST &gt; SECOND &gt; THIRD &gt; PAN），生成 <code>same_structure_as</code> 列表；回抽不进中枢只出 THREE，不得再出背驰（SIG-01）。</li>
+</ol>
+<ul>
+<li><strong>回测结果预期</strong>：demo 5 条「震荡买点」在 D2 被拒（5/5 的 <code>depart_seg=seal_seg</code> 是回抽段、方向不越界）→ <code>NO_DIV</code> 或改判 <code>THIRD</code>；<code>system_audit</code> CHK-041/044 PASS；这是修复目标而非回归。</li>
+</ul>
+<p><strong>PR2-2 信号事件通道与锚点（修 SIG-03/05/CHK-045）</strong></p>
+<p><code>PivotBuilder.feed</code> 返回 <code>list[PivotTransition]</code>（含被延迟 link 的旧中枢）：</p>
+<pre class="code"><code># pivot.py
+def feed(self, seg) -&gt; list[PivotTransition]:
+    events = []
+    ...
+    if new is not None:
+        events += self._link_previous(new)   # 返回 (prev,&quot;newborn&quot;) 事件，不再丢弃
+    ...</code></pre>
+<p><code>engine._on_segment</code> 遍历全部 transitions，<code>THIRD</code> 信号锚点固定 <code>third_point["src"]</code> / <code>third_point["price"]</code> / <code>confirm_bar = third_point["confirm_bar"]</code>（补 <code>_ext</code> 记录 touch bar）；测试断言 <code>len(signals of type THIRD) == len(third_points)</code> 且逐字段相等（25/25）。</p>
+<p><strong>PR2-3 状态机与失效（修 SIG-04、ARCH-04 一部分）</strong></p>
+<pre class="code"><code>class SignalState(Enum): CANDIDATE; CONFIRMED; INVALIDATED; EXPIRED
+# 每根新 bar：
+for s in active_signals:
+    if s.state == CONFIRMED and breached(bar, s.invalidation):
+        s.transition(INVALIDATED, bar=bar.index, price=bar.low if s.invalidation.dir==&quot;below&quot; else bar.high)</code></pre>
+<p>事件写入 <code>state_history</code>；快照/回放/表格读同一状态。demo 5 条按新判定已不成立；另用 5 条真实成立的样本（或构造 fixture）验证「确认后 40 分钟失效」状态能正确迁移。<code>system_audit</code> CHK-042/043/050 PASS（CHK-043 的期望改为：<strong>任何 breached 的对象 state 必须是 INVALIDATED</strong>，不再要求“未失效”）。</p>
+<p><strong>PR2-4 走势类型 D4（修 CTR-03/CHK-047）</strong></p>
+<p><code>TrendComposer</code>：按 ZD/ZG 分离链分组（<code>sep_up</code>/<code>sep_dn</code> 一致才连续；重叠断开；方向相反断开）；每段输出 <code>type ∈ {trend_up, trend_down, consolidation}</code> 与进入/离开段；只允许 <code>len(centers)&gt;=2</code> 的趋势产生一类点。验收：CHK-047 PASS，且 <code>trend</code> 链与按 D4 手算一致（附一个 4 中枢链 fixture 单测）。</p>
+<p><strong>PR2 验收</strong>：<code>tests/test_signal_rules.py</code>（结构门 5 反例 + 3 正例）、<code>test_state_machine.py</code>、<code>test_trend_d4.py</code>；<code>system_audit</code> CHK-040/041/042/043/044/045/046/047/050 PASS。</p>
+<h3>PR3（2 天）快照 / 回放 / 状态持久化</h3>
+<ul>
+<li><code>StructureSnapshot</code>：加 <code>as_of_bar</code>、<code>tentative</code> 子结构、<code>events</code>、<code>coverage</code>；移除 <code>bars</code> 默认导出（<code>include_bars=True</code> 可选）。</li>
+<li><code>Engine.update(bar)</code> 记录 <code>events</code>：<code>OBJECT_BORN/CONFIRMED/MOVED/INVALIDATED/STATE_CHANGED</code>（带 bar/backtime）；<code>state_at(cursor)</code>：用事件日志重放（或 <code>rebuild(bars[:cursor+1])</code> 校验和）；只返回 <code>confirmed_at &lt;= cursor</code> 的对象，未完成对象 <code>end=None</code>、<code>bars=cursor-born+1</code>。</li>
+<li><code>state_dict</code> = <code>{config, events, watermark, snapshot_last}</code>；<code>load_state</code> 用 snapshot + 尾部事件恢复，禁止重放全量 bars；加往返耗时断言（&lt;0.2s）与等价断言。</li>
+<li>回放因果测试：对每个 cursor（可抽 200 个采样点 + 首尾）断言 <code>state_at(c).objects</code> 中 <code>max(confirmed_at)&lt;=c</code>，且与 <code>rebuild(bars[:c+1])</code> 逐字段相等（这是 demo <code>conclusionAt</code> 未来函数的根治）。</li>
+<li>验收：CHK-023/051/052 PASS；新增 <code>tests/test_replay_causality.py</code>。</li>
+</ul>
+<h3>PR4（2 天）演示入仓 + schema v2 + 前端只读</h3>
+<ul>
+<li>新增 <code>demo/build_demo.py</code>：</li>
+</ul>
+<pre class="code"><code>snap = ChanEngine(cfg).state_at(cursor=last)         # 或 snapshot(as_of=...)
+res  = analyze(snap, cfg)                             # 唯一信号判定树
+view = build_view(snap, res, view_spec)               # 单一投影
+write_json(view, manifest); render_html(view, template)</code></pre>
+<p>禁止在 demo 里计算 <code>verdict/lag/s5/v5/r_area</code> 等业务字段（全部来自 <code>analyze</code>）。</p>
+<ul>
+<li><code>meta</code> 只放 manifest 实算值（bars_sha256/config_hash/生成命令/版本）；<code>name</code> 用证券简称；不写结论口号；<code>health</code> 实算（零量 bar 是否入笔、缺口清单）。</li>
+<li>前端：回放只调 <code>stateAt</code> 预计算快照数组或读取每对象 <code>state_history</code>；删除 <code>conclusionAt</code> 的 <code>s1&lt;=cursor</code> 过滤；颜色/术语/空态按上一份报告 §2 执行；<code>status</code> 由 <code>signals</code> 状态实时派生（当下/历史/失效三栏）。</li>
+<li>验收：<code>demo_data.json</code> 通过 <code>schema/chanops_v2.schema.json</code> 校验；同一输入构建 3 次 manifest hash 一致；前端因果测试（cursor 扫描 0 泄漏）；<code>system_audit</code> 若增加 demo 检查（CHK-D01…）全 PASS。</li>
+</ul>
+<h3>PR5（1–2 天）清理、文档、CI 门禁</h3>
+<ul>
+<li>迁移/归档：<code>chanbei</code> → <code>legacy/chanbei_v8/</code>（README 标注只读；或改造为 <code>analyze</code> 的调用方）；<code>v9</code> 只保留纯函数；删除 <code>_work/make_struct_report.py</code> 的拼装逻辑改用 <code>build_view</code>。</li>
+<li>CLI：<code>run --format</code> 实现 JSON/HTML；<code>MANIFEST.md</code> 与 <code>handover</code> 由脚本生成统计；旧 handover D1–D9 关闭/转 CHK。</li>
+<li>CI（<code>.github/workflows/ci.yml</code> 或本地 <code>make ci</code>）：<code>pytest tests/invariants</code> → <code>pytest tests -q</code> → 对 3 个 CSV 跑 <code>system_audit</code>/等价门 → <code>python demo/build_demo.py</code> 两次比对 manifest → <code>pytest tests/test_view_contract.py</code>。任何 Gate FAIL 阻断合并。</li>
+</ul>
+<hr>
+<h2>7. 优先级与实施顺序</h2>
+<div class="tw"><table><thead><tr><th>顺序</th><th>内容</th><th>优先级</th><th>依赖</th><th>完成判据（Exit Criteria）</th><th>预估</th></tr></thead><tbody>
+<tr><td>1</td><td>PR0 口径冻结/字段字典/版本号</td><td>P0</td><td>无（需口径 owner 签 §10）</td><td>CHK-058 PASS；术语表合入</td><td>0.5d</td></tr>
+<tr><td>2</td><td>PR1-1 线段链修复 + Gate</td><td>P0</td><td>PR0</td><td>CHK-010/011 PASS；fuzz 链不变量</td><td>1d</td></tr>
+<tr><td>3</td><td>PR1-4 Pivot 字段拆分/价源/嵌套 + PR1-3 Rung 去 3-3</td><td>P0</td><td>PR1-1 口径确认</td><td>CHK-030/031/032/034/059/060/061 PASS</td><td>2d</td></tr>
+<tr><td>4</td><td>PR2-1/2 唯一判定树 + 信号事件通道</td><td>P0</td><td>PR1</td><td>CHK-041/044/045/046 PASS；5 误判消失</td><td>2d</td></tr>
+<tr><td>5</td><td>PR1-2/5 时间戳 + upper 单 Builder</td><td>P1</td><td>PR1</td><td>CHK-013/024/025/026 PASS</td><td>1d</td></tr>
+<tr><td>6</td><td>PR2-3/4 状态机失效 + 趋势 D4</td><td>P0</td><td>PR2-1</td><td>CHK-042/043/047/050 PASS</td><td>1.5d</td></tr>
+<tr><td>7</td><td>PR3 快照/回放/stateAt/持久化</td><td>P0</td><td>PR1/PR2</td><td>CHK-051/052 PASS；因果测试 0 泄漏</td><td>2d</td></tr>
+<tr><td>8</td><td>PR4 demo 入仓 + schema v2 + 前端</td><td>P0/P1</td><td>PR1–3</td><td>demo 可复跑、manifest 稳定、schema 校验</td><td>2d</td></tr>
+<tr><td>9</td><td>PR5 清理/CI/文档</td><td>P1/P2</td><td>全部</td><td>CI 全绿、legacy 隔离、文档生成</td><td>1.5d</td></tr>
+</tbody></table></div>
+<p><strong>Stop-the-line（在 PR1–PR3 完成前）</strong>：不得用当前 codebase 产出对外 demo、回测或任何买卖点结论；如需临时演示，只能作「结构原型（已知缺陷清单随页展示）」。所有修复按「先不变量测试（红）→ 修 → 变绿」顺序提交，禁止先改代码再改测试。</p>
+<hr>
+<h2>8. 验证方式（可执行）</h2>
+<h3>8.1 断言与测试矩阵</h3>
+<div class="tw"><table><thead><tr><th>验证层</th><th>内容</th><th>命令/用例</th><th>通过标准</th></tr></thead><tbody>
+<tr><td>系统断言</td><td>本文 45 项（修复后对应用例更新）</td><td><code>python system_audit.py</code></td><td>结构/信号/回放类全部 PASS（基线现 9/45）</td></tr>
+<tr><td>不变量（property）</td><td>链连续、方向交替、覆盖、不破起点、端点位置、center⊆rung、四值单源、时间戳 <code>confirmed_at&gt;=max(端 bar)</code></td><td><code>tests/invariants/test_structure.py</code>，对 <code>sh000001_1m.csv</code>、<code>sh999999_2015.csv</code>、<code>sz399001_full.csv</code>、<code>sh999999_full.csv</code> + 随机删/重/复制 K 线 fuzz≥100</td><td>0 violation</td></tr>
+<tr><td>因果回放</td><td><code>state_at(c)</code> 与 <code>rebuild(bars[:c+1])</code> 逐字段相等；<code>max(confirmed_at)&lt;=c</code>；未完成 bars=c-born+1</td><td><code>tests/test_replay_causality.py</code>（200 采样 + 首尾）</td><td>0 FAIL</td></tr>
+<tr><td>背驰判定反例</td><td>5 条误判样本（C5/C9/C16/C21/C24）必须 <code>NO_DIV</code> 或 <code>THIRD</code>；3 条构造的正例（真离开段 + 各门）必须 <code>CONFIRMED</code></td><td><code>tests/test_signal_rules.py</code></td><td>全部符合判定树</td></tr>
+<tr><td>状态机</td><td>确认→破位→INVALIDATED（构造 bar 序列）；回放任意 cursor 状态一致；信号数量=buy3/sell3=25</td><td><code>tests/test_state_machine.py</code></td><td>通过</td></tr>
+<tr><td>趋势 D4</td><td>构造 4 中枢同向分离链→1 条趋势（4 中枢）；重叠对→断开；交替→断链</td><td><code>tests/test_trend_d4.py</code></td><td>通过</td></tr>
+<tr><td>持久化</td><td><code>load_state(state_dict())</code> 等价 + 耗时 &lt;0.2s + 不重放 bars</td><td><code>tests/test_state_roundtrip.py</code></td><td>通过</td></tr>
+<tr><td>展示契约</td><td><code>demo_data.json</code> 过 JSON Schema v2；<code>meta</code> 全来自 manifest；前端不读未导出字段；颜色/术语表；cursor 检索无未来</td><td><code>tests/test_view_contract.py</code> + 浏览器 console 断言</td><td>通过</td></tr>
+<tr><td>确定性</td><td>同一 CSV 连续构建 3 次 <code>manifest.snapshot_sha256</code> 一致；不同进程一致</td><td>CI step</td><td>3/3 一致</td></tr>
+<tr><td>回归</td><td>旧 89 项中<strong>契约类</strong>保留；数值 baseline 带 <code>spec_version</code> 更新并人工评审 diff</td><td><code>pytest tests -q</code></td><td>0 unexpected fail</td></tr>
+</tbody></table></div>
+<h3>8.2 测试基线重定流程（替代「改断言做绿」）</h3>
+<ol>
+<li>先新增不变量测试并允许其红（记录现 36 FAIL 为 basline）。</li>
+<li>每个 PR 只修一个根因，贴 <code>system_audit</code> 前后对比。</li>
+<li>旧 golden 失败逐条分类：① 锁旧缺陷（删除，如 test_rungs 跨段断言）② 真实回归（修代码）③ 口径变化（写 <code>spec_version</code> 新 golden 并评审）。</li>
+<li>任何「为保 89 passed」的回退提交一律拒绝。</li>
+</ol>
+<h3>8.3 迁移期影子运行（可选但推荐）</h3>
+<ul>
+<li>新旧引擎并行跑同一数据，输出对象级 diff（<code>match by id/parent + fields</code>），只对差异做分类（预期差异 = 本次修掉的根因），连续 3 个交易日/3 个标的无未解释差异后再切主。保留 <code>engine_v2</code> feature flag 与回滚开关。</li>
+</ul>
+<hr>
+<h2>9. 风险与影响说明</h2>
+<div class="tw"><table><thead><tr><th>#</th><th>风险</th><th>触发</th><th>影响</th><th>缓解/回滚</th></tr></thead><tbody>
+<tr><td>R1</td><td>修 STR-01/05 后段/走势段数量与手绘基准变化（155 段、17 段可能改变）</td><td>合入 PR1</td><td>旧 golden、报告、截图全变；团队质疑「改坏了」</td><td>先立不变量 + 双跑 diff；把变化逐条归因到 CHK；以「链条连续/嵌套/口径」为验收而非旧数字；保留旧版 tag</td></tr>
+<tr><td>R2</td><td>D1「中枢必须在同一走势段」是 v2.1 新约束；若 owner 仍要跨段，修 PR1-4/CTR-01 方向反转</td><td>PR0 裁定</td><td>返工 1–2 天；center/back 计数大变</td><td>§10 A1 先签；代码可先拆字段与门禁（不改变中心跨段），裁定后再改切分顺序</td></tr>
+<tr><td>R3</td><td>加 B0–B3/MACD 门后几乎无「背驰买点」</td><td>PR2</td><td>产品/用户认为系统变「不灵」；demo 5 个买点清零</td><td>预期管理：原 5 个是三买回抽段误标；三类点仍 25 个（改由 THIRD type 正确输出）；提供 gate 诊断层解释「为什么不是背驰」</td></tr>
+<tr><td>R4</td><td>旧 89 测试大量失败</td><td>PR1/PR2</td><td>阻塞合并；有人偷偷改断言</td><td>分层测试+基线重定流程（§8.2）；CI 禁止无评审改 golden；PR 必须贴 FAIL→PASS 表</td></tr>
+<tr><td>R5</td><td><code>stateAt</code> 全 cursor 预算（16320 × 重算）不可接受</td><td>PR3</td><td>回放卡顿/内存涨</td><td>事件日志重放 O(events) + 每 256 bar checkpoints；或预计算压缩快照；定性能预算（state_at 单次 &lt;50ms，全量预计算 &lt;60s）</td></tr>
+<tr><td>R6</td><td>schema v2 破坏现有前端/报告/其它 agent 消费者</td><td>PR4</td><td>页面白屏/字段 undefined</td><td>双写过渡期：v1 兼容适配层（只由 v2 投影）；版本协商；契约测试；灰度</td></tr>
+<tr><td>R7</td><td>删除/归档 v9/chanbei/divergence 有人依赖旧函数</td><td>PR2/PR5</td><td>ImportError；旧脚本失效</td><td>保留 <code>legacy/</code> shim 一个版本周期并打 DeprecationWarning；搜全仓 import（本仓仅 tests 引用）</td></tr>
+<tr><td>R8</td><td>单一数据样本（sh000001 68 日）过拟合 / 修法在其它标的失效</td><td>全程</td><td>新 bug 漏检</td><td>用 sh999999/sz399001 既有两个 CSV + 随机合成数据做不变量；对一字板/跳空/停牌补 fixture；不对数值做硬编码</td></tr>
+<tr><td>R9</td><td>价格口径双源语义（structural vs range）在 UI/风控混用</td><td>PR1-4</td><td>用户仍可能拿端点价当止损而与中枢 DD 不一致</td><td>页面/JSON 明确双字段与 legend；禁止把 <code>range_*</code> 混称为「线段端点」；§10 A2 确认</td></tr>
+<tr><td>R10</td><td>修复范围蔓延（重写引擎/全量重算）</td><td>—</td><td>工期失控、引入新回归</td><td>以本方案 PR0–PR5 为上限；每 PR ≤4 天；不做无关重构；每步可独立回滚</td></tr>
+</tbody></table></div>
+<p><strong>受影响范围清单</strong>：<code>src/chanstruct/<em></code>（segment/bi/rungs/pivot/engine/snapshot/trend/divergence/signals/level_chain/config/types）、<code>src/chanbei/</em></code>（去留）、<code>_work/make_struct_report.py</code>、<code>tests/<em></code>、<code>demo/</em></code>（待入仓）、<code>schema/*</code>、所有历史产物（报告 HTML、demo_data.json、旧快照）；对外消费者：demo 页面、报告脚本、任何直接用 <code>Pivot.leave_seg</code>/<code>DivergenceV9</code>/<code>signals</code> 的 agent 工具。</p>
+<hr>
+<h2>10. 待裁定清单（修复前必须由口径 owner 签字）</h2>
+<div class="tw"><table><thead><tr><th>#</th><th>问题</th><th>选项</th><th>建议</th></tr></thead><tbody>
+<tr><td>A1</td><td>中枢是否必须完全落在同一走势段（口径 D1 vs PivotBuilder 跨段 + test_rungs 锁跨段）</td><td>严格同段 / 允许跨段（需修订口径）</td><td>严格同段，按 v2.1；重定 test_rungs</td></tr>
+<tr><td>A2</td><td>中枢四值/背驰力度用「结构端点价」还是「区间原始极值」（§3.4 注允许标准化）</td><td>结构端点 / 区间极值</td><td>四值用区间极值但必须显式 <code>price_basis</code> + 双字段；端点类判断用结构端点；不得混用</td></tr>
+<tr><td>A3</td><td><code>leave_seg</code> 拆分后的字段名与兼容策略</td><td><code>depart_seg + seal_seg</code> + 旧别名</td><td>按本方案，下个大版本删旧名</td></tr>
+<tr><td>A4</td><td>盘整背驰是否作为「类一买」入信号，还是仅结构记录</td><td>入信号（标弱）/ 只记录</td><td>v2.1 §7.4：可入但标 <code>PAN_DIVERGENCE/类一</code>，不与 FIRST 同列</td></tr>
+<tr><td>A5</td><td>是否保留 v9 <code>build_centers</code> 作为「候选对照」</td><td>删除 / 仅对照</td><td>移 <code>legacy/</code>，主链禁用；对照必须走同一 <code>Center</code> schema</td></tr>
+<tr><td>A6</td><td><code>chanbei</code>（v8）去留</td><td>归档只读 / 改造接入 / 删除</td><td>先归档只读，禁止与主引擎并行产出对外结论</td></tr>
+<tr><td>A7</td><td>10-13 这类「结构端点跳过、区间极值更低」的展示与风控口径</td><td>展示双标签 / 只显示结构端点</td><td>双标签：<code>结构端点 3836.91</code> + <code>区间极值 3800.11（未成笔，供风控）</code>；不得把二者混为同一字段</td></tr>
+</tbody></table></div>
+<hr>
+<h2>11. 局限与未覆盖</h2>
+<ul>
+<li>仅审一个运行样本（<code>_work/sh000001_1m.csv</code>，16320 根 1m / 68 日）与一个 config 默认值；<code>sh999999_2015.csv</code>、<code>sz399001_full.csv</code> 只用于既有单测，未做全量 system_audit。</li>
+<li><code>src/chanbei/</code> 2,892 行只做到依赖/结构审查与 README 对照，未纳入 45 条复算；其内部口径问题需另立任务（建议先归档不再演进）。</li>
+<li><code>build_demo.py</code>、前端模板不在代码库/zip 内，故 demo 层只按输出字段与上一轮已提取的 <code>_app.js</code> 反推；本方案的修复以「系统能力→统一视图→demo」为方向，前端文案/布局的详细重构见上一份《demo 审核报告》§2，此处不重复。</li>
+<li>无 git 历史（只有 zip），无法区分哪些改动是 12-15 交接后的回退/临时补丁；本报告只对当前文件内容负责。</li>
+<li>「89 passed」为当前 Python 3.13 环境实跑；未验证更低 Python 版本。</li>
+</ul>
+<hr>
+<h2>附录 A：CHK 码 → 问题 ID 对照</h2>
+<div class="tw"><table><thead><tr><th>CHK</th><th>结果</th><th>对应问题</th><th>一句话</th></tr></thead><tbody>
+<tr><td>CHK-001~005</td><td>PASS</td><td>来源证明</td><td>config_hash、中枢/三类点字段、v9 复现 5 条均与 demo 一致</td></tr>
+<tr><td>CHK-006</td><td>FAIL</td><td>ARCH-02 / CTR-04</td><td>v9.build_centers 30 ≠ PivotBuilder 26</td></tr>
+<tr><td>CHK-010/011</td><td>FAIL</td><td>STR-01</td><td>线段 9 断链、7 同向相邻</td></tr>
+<tr><td>CHK-013</td><td>FAIL</td><td>STR-02</td><td>14 笔确认时点早于端点</td></tr>
+<tr><td>CHK-021/022</td><td>FAIL</td><td>STR-03</td><td>rung confirmed_at 全空；状态两套</td></tr>
+<tr><td>CHK-023</td><td>FAIL</td><td>STR-04</td><td>snapshot 把 tentative 段混入 rung</td></tr>
+<tr><td>CHK-024/025/026</td><td>FAIL</td><td>ARCH-03 / STR-06</td><td>upper 不在快照；1 vs 2 段；覆盖缺 45.1%</td></tr>
+<tr><td>CHK-030/031</td><td>FAIL</td><td>CTR-01</td><td>11 中枢不属任何 rung；9 切点切穿 8 中枢</td></tr>
+<tr><td>CHK-032</td><td>FAIL</td><td>STR-07</td><td>Pivot 四值双价源（P22 差 0.39）</td></tr>
+<tr><td>CHK-034</td><td>FAIL</td><td>CTR-02</td><td>leave_seg 24/25 不沿自身方向越界</td></tr>
+<tr><td>CHK-035</td><td>FAIL</td><td>ARCH-06</td><td>级别字符串三套</td></tr>
+<tr><td>CHK-040</td><td>FAIL</td><td>ARCH-01</td><td>引擎 74 vs v9 5</td></tr>
+<tr><td>CHK-041</td><td>FAIL</td><td>SIG-01</td><td>5/5 背驰离开段未越界</td></tr>
+<tr><td>CHK-042</td><td>FAIL</td><td>CTR-06</td><td>4/5 CONFIRMED 未过 MACD 门</td></tr>
+<tr><td>CHK-043</td><td>FAIL</td><td>SIG-04</td><td>5/5 失效仍 CONFIRMED</td></tr>
+<tr><td>CHK-044</td><td>FAIL</td><td>SIG-01</td><td>5/5 与三类点同段</td></tr>
+<tr><td>CHK-045</td><td>FAIL</td><td>SIG-03</td><td>引擎 0/25 三类点信号</td></tr>
+<tr><td>CHK-046</td><td>FAIL</td><td>SIG-02</td><td>引擎 trend 背驰仅 7/35 在中枢离开段</td></tr>
+<tr><td>CHK-047</td><td>FAIL</td><td>CTR-03</td><td>ZD/ZG 25 对全分离却 0 趋势</td></tr>
+<tr><td>CHK-050</td><td>FAIL</td><td>SIG-04</td><td>Signal 无 state/invalidated_at</td></tr>
+<tr><td>CHK-051</td><td>FAIL</td><td>STA-01 / ARCH-04</td><td>无 as_of/stateAt</td></tr>
+<tr><td>CHK-052</td><td>FAIL</td><td>STA-02</td><td>load_state 忽略 snapshot 重放 16320 根</td></tr>
+<tr><td>CHK-053</td><td>FAIL</td><td>CTR-07 / ENG-02</td><td>assert_level_contract 生产调用 0</td></tr>
+<tr><td>CHK-054</td><td>FAIL</td><td>ENG-02</td><td>level_chain 4 处硬编码 ok=True</td></tr>
+<tr><td>CHK-055</td><td>FAIL</td><td>ARCH-05</td><td>无 build_demo.py</td></tr>
+<tr><td>CHK-056</td><td>FAIL</td><td>ARCH-08</td><td>chanbei 0 处 import chanstruct</td></tr>
+<tr><td>CHK-057</td><td>FAIL</td><td>STA-04</td><td>CLI 文档 HTML 实际 JSON</td></tr>
+<tr><td>CHK-058</td><td>FAIL</td><td>ARCH-07</td><td>config 无口径版本</td></tr>
+<tr><td>CHK-059/060/061/062</td><td>FAIL</td><td>STR-05 / STR-07 / ENG-01</td><td>3-3 仍在、拒绝零宽、_normalize 静默改写、测试锁跨段</td></tr>
+</tbody></table></div>
+<p>（完整 45 行输出：<code>system_audit_output.txt</code>）</p>
+<h2>附录 B：复算命令与文件</h2>
+<pre class="code"><code>python system_audit.py          # 45 checks, PASS 9 / FAIL 36</code></pre>
+<ul>
+<li>审核脚本：<code>system_audit.py</code>、输出 <code>system_audit_output.txt</code></li>
+<li>代码库副本：<code>repo/chanstruct-main</code>（<code>pytest tests -q</code> → 89 passed）</li>
+<li>demo 输出样本：<code>source/demo_data.json</code></li>
+</ul>
+<pre class="code"><code></code></pre></div></body></html>
