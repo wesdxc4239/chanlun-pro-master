@@ -28,6 +28,10 @@ _GAP_CLOSE_RULES = ("e3_low_le_e1_high", "e3_overlaps_e2")
 
 @dataclass(frozen=True)
 class ChanConfig:
+    # ---- 口径版本 ----
+    spec_version: str = "2.1"
+    """口径规格版本（见 spec.SPEC_VERSION）。旧配置文件缺该字段时按默认值补，不报错。"""
+
     # ---- 级别 ----
     level: str = "1m"
     """当前分析级别名称。级别由结构递归定义（见 levels.py），不由 K 线重采样定义。"""
@@ -221,5 +225,18 @@ class ChanConfig:
 
     @property
     def hash(self) -> str:
+        """参数哈希（PR0 前算法与取值保持不变，仍为 5f979a753f24a96e）。
+
+        spec_version 不参与本哈希：CHK-001 以该值核对既有 demo 制品，
+        此时切版本化哈希会让旧制品从 PASS 变 FAIL。
+        PR4 重建 demo 后切到 hash_with_spec（版本化哈希）。
+        """
+        payload = json.dumps({k: v for k, v in self.to_dict().items() if k != "spec_version"},
+                             sort_keys=True, ensure_ascii=False)
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+    @property
+    def hash_with_spec(self) -> str:
+        """版本化哈希：把 spec_version 一并纳入，用于识别输出来自哪版口径。"""
         payload = json.dumps(self.to_dict(), sort_keys=True, ensure_ascii=False)
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
