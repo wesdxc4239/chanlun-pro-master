@@ -105,6 +105,11 @@
     本表不改写发起人原文，只把实测数字与证据 bar 放进来。
   </div>
 
+  <h2>二·补、缺口三分类 <em>口径 v1.0：S/K/R 互斥穷尽；旧 0.5% 幅度阈值作废</em></h2>
+  <div class="recon" id="gapCards"></div>
+  <div id="gapTable"></div>
+  <div class="note" id="gapNote"></div>
+
   <h2>三、本次改动线段定位 <em>点击条目把主图窗口切到该段</em></h2>
   <div id="changedSegs" class="note"></div>
 
@@ -209,6 +214,44 @@ function renderFounder(){
       <td style="color:${color(r.verdict)};font-weight:600">${esc(r.verdict)}</td>
       <td class="mono" style="font-size:10.4px;color:#9ca3af">${esc(r.root)}</td>
     </tr>`).join('')}</tbody></table>`;
+}
+function renderGap(){
+  const G = D.gap_audit;
+  if(!G || !G.counts){ $('#gapCards').innerHTML = ''; return; }
+  const cards = [
+    ['S 线段级', G.counts.S, '同向 + 穿越前一线段最后中枢；折 3 个 0 向量笔'],
+    ['K 实体K线', G.counts.K, '同向 + 未穿越（含无中枢）；笔 span +1'],
+    ['R 反向笔', G.counts.R, '缺口方向 ≠ 所属笔方向；虚拟缺口笔'],
+    ['UNRESOLVED', G.counts.UNRESOLVED, '所属笔不可判，不猜测'],
+    ['包含后消失', G.absorbed, '原始K有缺口、合并后消失，不进分类']
+  ];
+  $('#gapCards').innerHTML = cards.map(([k,v,n])=>`<div class="card">
+    <div class="k"><span>${k}</span><span class="badge">${v}</span></div>
+    <div class="v"><span class="after" style="font-size:19px">${v}</span></div>
+    <div class="n">${esc(n)}</div></div>`).join('');
+  const spots = G.spots || [];
+  $('#gapTable').innerHTML = `<table style="width:100%;border-collapse:collapse;font-size:11.3px;line-height:1.55">
+    <thead><tr style="color:#9ca3af;text-align:left;border-bottom:1px solid #1f2937">
+      <th style="width:118px">时间 / bar</th><th style="width:66px">缺口方向</th>
+      <th style="width:96px">所属笔 / 前笔</th><th style="width:58px">分类</th>
+      <th>近端→远端</th><th>该处笔（起点→终点）</th><th>旧阈值口径</th></tr></thead>
+    <tbody>${spots.map(r=>`<tr style="border-bottom:1px dashed #18202e;vertical-align:top">
+      <td class="mono">${esc(r.time)} / ${r.bar}</td>
+      <td>${esc(r.dir)}</td>
+      <td class="mono">${esc(r.pen||'—')}(${esc(r.pen_dir||'?')}) / ${esc(r.prev_pen_dir||'—')}</td>
+      <td style="font-weight:600;color:${r.kind==='K'?'#fbbf24':(r.kind==='R'?'#93c5fd':'#34d399')}">${esc(r.kind)}</td>
+      <td class="mono">${fmt(r.near)} → ${fmt(r.far)}</td>
+      <td class="mono">${esc(r.pen_from_prev||'（该处无新笔）')}</td>
+      <td style="color:#9ca3af">${esc(r.old||'')}</td>
+    </tr>`).join('')}</tbody></table>`;
+  const runs = (G.enable_runs||[]).map(r=>
+    `gap_enabled=${r.enabled}：笔 ${r.bis} / 线段 ${r.segments} / 走势段 ${r.rungs}`).join('；');
+  $('#gapNote').innerHTML = `分类与审计始终可用（<span class="mono">gaps[]</span>），
+    <span class="mono">gap_enabled</span> 只决定是否按分类改写结构。D-GAP-3 两档实测：${esc(runs)}。
+    <b>10-13：缺口判 K（down，同向、未穿越），笔仍从 10-10 15:00 / 3897.04 起，终点由分型规则落
+    10-13 09:40 / 3836.91，不再是 09:31 / 3800.11</b> —— 与发起人早先「该笔终点 09:31 / 3800.11」冲突，已上报，不自行择一。
+    S/R 的 3 个 0 向量笔与虚拟缺口笔只输出 <span class="mono">synthetic</span> 描述，<b>未接入笔/线段主链</b>
+    （本样本 R 类 ${G.counts.R} 处，接线层级待裁定）。`;
 }
 function renderChanged(){
   const rows = D.changed_segments || [];
@@ -617,6 +660,7 @@ function bind(){
 renderHead();
 renderRecon();
 renderFounder();
+renderGap();
 renderChanged();
 renderHealth();
 renderUnrepaired();

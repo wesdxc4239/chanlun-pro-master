@@ -136,7 +136,7 @@ def compact_panel(bars: List[Any], lay: Dict[str, Any], pivots: List[Dict[str, A
 UNREPAIRED = [
     ("2026-12-26 本次审计残留（不写成已修复）", [
         ("AUD-01", "8 处走势段边界切穿中枢核心。把切点吸附到中枢边界会违反“切点=特征序列分型极值”，按 A1 待裁定，未自行改判。"),
-        ("AUD-02", "显著跳空成笔阈值 0.5% 为本次新增口径，样本内命中 4 处（10-13/11-05/11-21/10-14），阈值需发起人确认。"),
+        ("AUD-02", "缺口口径已改为 v1.0 三分类（S/K/R，无幅度阈值）；S/R 的结构折算未接线，接线层级待 owner 裁定。"),
         ("AUD-03", "4 条旧断言仍红：笔金标 2 条、2018 中枢段下标、走势段数量 7→8；按“不改金标”原则未改，待重定基线。"),
         ("AUD-04", "线段中枢 pivots 由批量重算后的线段重建；与旧制品的 seg_start/seg_end 下标不可直接比较。"),
     ]),
@@ -206,6 +206,61 @@ def main() -> None:
     cfg = ChanConfig()
     eng = ChanEngine(cfg, symbol=args.symbol)
     eng.rebuild(bars)
+
+    # ---------- 缺口三分类（口径 v1.0） ----------
+    eng.snapshot()  # 触发 _finalize_structure，保证分类与最终线段链一致
+    gap_rep = eng.gap_report()
+    gap_switch = []
+    for _en in (False, True):
+        if _en:
+            _e2 = ChanEngine(ChanConfig(gap_enabled=True), symbol=args.symbol)
+            _e2.rebuild(bars)
+            _e2.snapshot()
+        else:
+            _e2 = eng
+        gap_switch.append({"enabled": _en, "bis": len(_e2.bi.bis),
+                           "segments": len(_e2.segments.segments),
+                           "rungs": len(_e2.rungs.rungs)})
+
+    def _pen_from_prev(bar: int) -> str:
+        for b in eng.bi.bis:
+            if b.start.extreme_src == bar - 1:
+                return (f"#{b.idx + 1} {b.direction} "
+                        f"{b.start.extreme_dt.strftime('%m-%d %H:%M')} {b.start.price:.2f} → "
+                        f"{b.end.extreme_dt.strftime('%m-%d %H:%M')} {b.end.price:.2f}")
+        return ""
+
+    _old_note = {
+        "2025-10-13": "强制成笔 → 09:31 / 3800.11",
+        "2025-10-14": "未强制（笔自然成立，终点 09:44 / 3918.44）",
+        "2025-11-05": "强制成笔 → 09:31 / 3922.58",
+        "2025-11-21": "未成笔",
+    }
+    gap_spots = []
+    for _date in ("2025-10-13", "2025-10-14", "2025-11-05", "2025-11-21"):
+        for g in gap_rep.gaps:
+            if bars[g.bar].dt.strftime("%Y-%m-%d") != _date:
+                continue
+            gap_spots.append({
+                "time": bars[g.bar].dt.strftime("%m-%d %H:%M"), "bar": g.bar,
+                "dir": g.direction, "kind": g.kind, "near": g.near, "far": g.far,
+                "pen": g.belongs_pen, "pen_dir": g.belongs_pen_dir,
+                "prev_pen_dir": g.prev_pen_dir,
+                "pen_from_prev": _pen_from_prev(g.bar),
+                "old": _old_note.get(_date, ""),
+            })
+            break
+    for _kind in ("K", "R"):
+        for g in [x for x in gap_rep.gaps if x.kind == _kind][::max(1, gap_rep.counts[_kind] // 4)][:4]:
+            gap_spots.append({
+                "time": bars[g.bar].dt.strftime("%m-%d %H:%M"), "bar": g.bar,
+                "dir": g.direction, "kind": g.kind, "near": g.near, "far": g.far,
+                "pen": g.belongs_pen, "pen_dir": g.belongs_pen_dir,
+                "prev_pen_dir": g.prev_pen_dir,
+                "pen_from_prev": _pen_from_prev(g.bar), "old": "（抽样）",
+            })
+    gap_audit = {"counts": gap_rep.counts, "absorbed": len(gap_rep.absorbed),
+                 "enable_runs": gap_switch, "spots": gap_spots}
 
     segs_conf = list(eng.segments.segments)
     seg_cur = eng.segments.current()
@@ -372,7 +427,10 @@ def main() -> None:
         {"name": "笔时间戳违例", "before": 14, "after": len(bi_ts),
          "note": "confirmed_at 不得早于端点所在 bar（否则回放会用到未来）"},
         {"name": "笔数量", "before": 1466, "after": len(all_bis),
-         "note": "3K 成笔按极值原始K重算 + 显著跳空成笔；净增来自被否掉的短笔重新分配"},
+         "note": "3K 成笔按极值原始K重算；旧 R3 的 0.5% 强制跳空笔已删除（缺口改三分类）"},
+        {"name": "缺口分类 S/K/R", "before": "4 处(≥0.5%)",
+         "after": f"S{gap_audit['counts']['S']}/K{gap_audit['counts']['K']}/R{gap_audit['counts']['R']}",
+         "note": "口径 v1.0：合并K线无重叠即缺口，顺序 Q1→方向→穿越；无幅度阈值"},
         {"name": "线段数量", "before": 148, "after": len(all_segs),
          "note": "端点改回特征序列分型极值 + 首段标准化，长段被拆开"},
         {"name": "走势段数量", "before": 28, "after": len(rung_layer),
@@ -394,7 +452,7 @@ def main() -> None:
         ("2025-09-01 13:49", "#2 底分型"),
         ("2025-09-19 13:06", "被破坏后顺延到的同向分型极值"),
         ("2025-10-10 15:00", "跳空笔起点"),
-        ("2025-10-13 09:31", "跳空笔终点"),
+        ("2025-10-13 09:31", "跳空缺口发生（v1.0 判 K 类）"),
         ("2025-10-30 09:37", "重点区间起点"),
         ("2025-11-14 10:37", "重点区间终点"),
     ]
@@ -442,18 +500,24 @@ def main() -> None:
          "expected": "0 处", "verdict": "成立",
          "root": "segment.py:_find_end 先命中即终结 + 端点=分型极值"},
         {"n": 7, "title": "10-10 15:00 → 10-13 09:31 跳空应成笔",
-         "measured": "修复前该缺口被包在 bi517（15:00 3897.04 → 09:40 3836.91）；修复后有独立 bi531 = 15:00 3897.04 → 09:31 3800.11",
-         "expected": "独立一笔，起点 15:00 / 终点 09:31", "verdict": "成立",
-         "root": "bi.py:_gap_bi + GAP_BI_MIN_RATIO=0.005（R3）"},
+         "measured": "缺口 bar5760 判 K（down，与所属笔同向、未穿越前一线段最后中枢）；"
+                     "该笔起点仍是 10-10 15:00 / 3897.04，终点由分型规则落 10-13 09:40 / 3836.91；"
+                     "09:31 / 3800.11 只在旧 R3 强制成笔时出现",
+         "expected": "v1.0：K 类只折算 1 根实体K，不改笔端点（旧裁定要求终点 09:31 / 3800.11）",
+         "verdict": "需口径裁定",
+         "root": "gap.py::GapClassifier（Q1→方向→穿越）；旧 bi.py:_gap_bi + GAP_BI_MIN_RATIO 已删除"},
         {"n": 8, "title": "3K 成笔（10-27 09:31~09:46 多处）",
-         "measured": "全样本极值间隔 <4 根的笔：修复前 25 处，修复后 2 处（都是 ≥0.5% 的跳空笔）",
-         "expected": "非跳空笔极值间至少 3 根原始K", "verdict": "成立",
-         "root": "bi.py:_span_ok 改按 extreme_src 计（R3 配套）；10-27 09:31~09:46 实测无笔端点，按全样本清单核对"},
+         "measured": "全样本极值间隔 <4 根的笔：修复前 25 处，修复后 0 处",
+         "expected": "非跳空笔极值间至少 3 根原始K（缺口不再豁免该条）", "verdict": "成立",
+         "root": "bi.py:_span_ok 改按 extreme_src 计（R3'）；缺口幅度阈值作废"},
         {"n": 9, "title": "从笔开始重新检索所有构件",
          "measured": f"笔 {len(all_bis)} / 线段 {len(all_segs)} / 走势段 {len(rung_layer)} / 中枢 {len(pivots)}；"
-                     f"端点非分型 0；走势段 3+3 切点 0",
+                     f"端点非分型 0；走势段 3+3 切点 0；缺口分类 S{gap_audit['counts']['S']} / "
+                     f"K{gap_audit['counts']['K']} / R{gap_audit['counts']['R']} / "
+                     f"UNRESOLVED{gap_audit['counts']['UNRESOLVED']}",
          "expected": "全量扫描无违规", "verdict": "成立（残留见下）",
-         "root": "tools/struct_audit.py；残留：8 处走势段边界切穿中枢核心（A1 待裁定）"},
+         "root": "tools/struct_audit.py + tools/gap_audit.py；残留：8 处走势段边界切穿中枢核心（A1 待裁定）、"
+                 "S/R 结构折算未接线（待裁定）"},
     ]
 
     # ---------- 数据健康 ----------
@@ -475,6 +539,7 @@ def main() -> None:
                  "range": manifest["range"], "bars": len(bars)},
         "reconciliation": reconciliation,
         "founder_audit": founder_audit,
+        "gap_audit": gap_audit,
         "changed_segments": changed_segments,
         "main": main_panel,
         "secondary": secondary,

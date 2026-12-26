@@ -112,7 +112,7 @@ def audit(repo: Path) -> dict:
     # 5 09-19 13:06 附近的段端点
     i_1906 = idx_of["2025-09-19 13:06"]
     near = [rng(s) for s in segs if abs(s.end.extreme_src - i_1906) <= 3]
-    # 7 跳空
+    # 7 跳空：v1.0 三分类（0.5% 阈值已作废，见 docs/spec/gap_rules.md）
     gap_i = idx_of["2025-10-13 09:31"]
     gap_bi = [{"idx": b.idx, "dir": b.direction,
                "start": [b.start.extreme_src, t(b.start.extreme_src), round(b.start.price, 2)],
@@ -120,6 +120,26 @@ def audit(repo: Path) -> dict:
               for b in bis if b.start.extreme_src <= gap_i <= b.end.extreme_src]
     gap_as_bi = [b["idx"] for b in gap_bi
                  if b["start"][0] == gap_i - 1 and b["end"][0] == gap_i]
+    rep = eng.gap_report()
+    gap_v1 = {
+        "counts": rep.counts,
+        "absorbed": len(rep.absorbed),
+        "spot_1013": next((g.to_dict() for g in rep.gaps if g.bar == gap_i), None),
+        "unresolved": [{"bar": g.bar, "time": t(g.bar), "dir": g.direction}
+                       for g in rep.gaps if g.kind == "UNRESOLVED"],
+        "old_threshold_spots": [
+            {"date": d,
+             "gap": next(({"bar": g.bar, "dir": g.direction, "kind": g.kind,
+                           "near": round(g.near, 2), "far": round(g.far, 2)}
+                          for g in rep.gaps if t(g.bar).startswith(d)), None),
+             "pen_from_prev": next((
+                 [b.idx, b.direction, t(b.end.extreme_src), round(b.end.price, 2)]
+                 for b in bis if b.start.extreme_src + 1 == g.bar), None)}
+            for d in ("2025-10-13", "2025-10-14", "2025-11-05", "2025-11-21")
+            for g in [next((x for x in rep.gaps if t(x.bar).startswith(d)), None)]
+            if g is not None
+        ],
+    }
     # 8 3K 成笔
     small = [{"idx": b.idx, "dir": b.direction,
               "start": [b.start.extreme_src, t(b.start.extreme_src), round(b.start.price, 2)],
@@ -162,7 +182,8 @@ def audit(repo: Path) -> dict:
                           "legal_inner_count": len(legal_inner),
                           "legal_inner_sample": legal_inner[:20]},
         "near_0919_1306": near,
-        "gap_bi": {"gap_bar": gap_i, "enclosing_bis": gap_bi, "gap_as_own_bi": gap_as_bi},
+        "gap_bi": {"gap_bar": gap_i, "enclosing_bis": gap_bi,
+                   "gap_as_own_bi": gap_as_bi, "v1": gap_v1},
         "small_bis": {"count": len(small), "items": small[:40]},
         "endpoint_not_fractal": {"count": len(endpoint_not_fx), "sample": endpoint_not_fx[:20]},
         "rungs": {"split3": split3, "core_cut": core_cut,

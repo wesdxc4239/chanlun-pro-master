@@ -29,6 +29,7 @@ class StructureSnapshot:
     trends: List[Dict[str, Any]] = field(default_factory=list)
     divergences: List[Dict[str, Any]] = field(default_factory=list)
     signals: List[Dict[str, Any]] = field(default_factory=list)
+    gaps: List[Dict[str, Any]] = field(default_factory=list)
     bars: List[Dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -47,6 +48,7 @@ class StructureSnapshot:
             "trends": self.trends,
             "divergences": self.divergences,
             "signals": self.signals,
+            "gaps": self.gaps,
             "bars": self.bars,
         }
 

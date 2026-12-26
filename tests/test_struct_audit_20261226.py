@@ -3,7 +3,8 @@
 每条断言对应一条口径裁定（docs/spec/rulings_20261226.md）：
 - R1 线段端点 = 特征序列分型极值；首段标准化；
 - R2 走势段首段从首个走势极值之前的反向极值起算，切点不 3+3；
-- R3 显著跳空成笔（>=0.5%），并按极值原始K计笔的最小间隔。
+- R3 缺口三分类（口径 v1.0）：删除 0.5% 幅度阈值；10-13 缺口按 K 类处理，
+  缺口笔端点不再取 09:31 / 3800.11，而由分型规则决定。
 
 在修复前的 fff9cf3 上运行本文件应大面积变红（见交付报告 §先红后绿）。
 """
@@ -65,25 +66,41 @@ def test_first_rung_is_0901_0952_to_0902_0947(built):
     assert r.direction == "up"
 
 
-def test_gap_1010_1500_to_1013_0931_is_a_bi(built):
+def test_gap_1013_is_k_class_and_pen_endpoint_by_fractal(built):
+    """10-13 缺口按 v1.0 归 K 类；笔端点由分型规则定，不再是 09:31 / 3800.11。
+
+    缺口方向 down 与所属笔（B-0531，down）同向，未穿越前一线段最后中枢 -> K。
+    K 只折算 1 根实体K（span bonus=1），不改笔端点；09:31 的底分型与 15:00 的顶分型
+    共用一根合并K线，按笔最小间隔规则不构成一笔，故该笔终点落在 09:40 / 3836.91。
+    """
     bars, eng = built
-    hits = [b for b in eng.bi.bis
-            if b.start.extreme_src == 5759 and b.end.extreme_src == 5760]
+    gaps = [g for g in eng.gap_report().gaps if g.bar == 5760]
+    assert len(gaps) == 1
+    g = gaps[0]
+    assert (g.direction, g.kind) == ("down", "K")
+    assert g.synthetic["type"] == "entity_bar" and g.synthetic["count"] == 1
+    hits = [b for b in eng.bi.bis if b.start.extreme_src == 5759]
     assert len(hits) == 1
     b = hits[0]
     assert b.direction == "down"
     assert round(b.start.price, 2) == 3897.04
-    assert round(b.end.price, 2) == 3800.11
+    assert (b.end.extreme_src, _t(bars, b.end.extreme_src), round(b.end.price, 2)) == (
+        5769, "2025-10-13 09:40", 3836.91)
+
+
+def test_no_amplitude_threshold_in_gap_rules(built):
+    """R3 作废后不得残留幅度阈值常量（0.5%）。"""
+    import chanstruct.bi as bi_mod
+    assert not hasattr(bi_mod, "GAP_BI_MIN_RATIO")
 
 
 def test_no_three_k_bi(built):
-    """新笔：顶底分型极值之间至少 3 根原始K；只有显著跳空笔可豁免。"""
+    """新笔：顶底分型极值之间至少 3 根原始K；缺口不再豁免该条（幅度阈值作废）。"""
     bars, eng = built
-    gap_pair = {(5759, 5760), (9839, 9840), (12719, 12720), (5999, 6000)}
     bad = []
     for b in eng.bi.bis:
         pair = (b.start.extreme_src, b.end.extreme_src)
-        if b.end.extreme_src - b.start.extreme_src < 4 and pair not in gap_pair:
+        if b.end.extreme_src - b.start.extreme_src < 4:
             bad.append((b.idx, pair, round(b.start.price, 2), round(b.end.price, 2)))
     assert bad == []
 

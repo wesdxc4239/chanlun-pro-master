@@ -98,6 +98,34 @@ class ChanEngine:
             seg_idx, self.segments.segments, self.pivots.pivots, self.macd
         )
 
+    # ---- 缺口（口径 v1.0：三分类 S/K/R，只读分类，不改结构） ----
+    def gap_report(self):
+        """对当前结构做缺口三分类；结果缓存在 bar 数不变时（幂等、可重放）。"""
+        from .gap import GapClassifier
+
+        key = (len(self.bars), len(self.bi.bis), len(self.segments.segments),
+               len(self.pivots.pivots), self.cfg.gap_min_ratio)
+        cached = getattr(self, "_gap_cache", None)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        clf = GapClassifier(
+            self.inclusion.merged, self.cfg,
+            pens=[{"idx": b.idx, "direction": b.direction,
+                   "start_src": b.start.extreme_src,
+                   "end_src": b.end.extreme_src} for b in self.bi.bis],
+            centers=[{"idx": p.idx, "id": f"P-{p.idx + 1:02d}", "zd": p.zd, "zg": p.zg,
+                      "seg_start": p.seg_start, "seg_end": p.seg_end,
+                      "confirmed_at": p.confirmed_at if p.confirmed_at is not None else p.born_at}
+                     for p in self.pivots.pivots],
+            segments=[{"idx": s.idx, "bi_start": s.bi_start, "bi_end": s.bi_end,
+                       "start_src": s.start.extreme_src, "end_src": s.end.extreme_src}
+                      for s in self.segments.segments],
+            raw_bars=self.bars,
+        )
+        report = clf.classify()
+        self._gap_cache = (key, report)
+        return report
+
     # ---- 全量 ----
     def rebuild(self, bars: Sequence[Bar]) -> StructureSnapshot:
         """确定性复放：与逐 bar update 完全等价（等价性由 tests 保证）。"""
@@ -150,6 +178,7 @@ class ChanEngine:
         if cur_seg is not None:
             rung_segs.append(cur_seg)
         self.rungs.rebuild(rung_segs, self.pivots.pivots)
+        gaps_out = [g.to_dict() for g in self.gap_report().gaps]
 
         return StructureSnapshot(
             symbol=self.symbol,
@@ -166,6 +195,7 @@ class ChanEngine:
             trends=[t.to_dict() for t in self.trends],
             divergences=[d.to_dict() for d in self.divergences],
             signals=[s.to_dict() for s in self.signals.signals],
+            gaps=gaps_out,
             bars=[b.to_dict() for b in self.bars],
         )
 
