@@ -23,6 +23,60 @@ G1_SEGMENT_CHAIN = "G1_SEGMENT_CHAIN"
 BI_ENDPOINT_MOVED = "BI_ENDPOINT_MOVED"
 """笔端点重锚：`_relink_prev_end` / `_repick_prev_start` 改写了笔的端点，需留痕。"""
 
+G2_SEGMENT_BREAK_START = "G2_SEGMENT_BREAK_START"
+"""线段起点破位门：向上段的起点被反向跌破 / 向下段被升破，即违规。"""
+
+
+def check_segment_start_break(seg, bis, bars, audit: Optional[AuditLog] = None) -> None:
+    """G2：同向段运行中不得反向破位段起点。
+
+    规则（2026-12-27）：向上段内任一根 K 线 low < 段起点价（向下段镜像 high > 起点价），
+    本段就必须在破位前的同向极值处终结；否则违规、阻断并写事件。
+    只作用于线段层（`level="seg2"` 的走势段层不在此门内）。
+    """
+    if getattr(seg, "level", "") == "seg2" or not bars:
+        return
+    up = seg.direction == "up"
+    for i in range(seg.start.extreme_src + 1, seg.end.extreme_src + 1):
+        hit = (bars[i].low < seg.start.price) if up else (bars[i].high > seg.start.price)
+        if not hit:
+            continue
+        detail = {
+            "seg": {"idx": seg.idx, "direction": seg.direction,
+                    "bi_start": seg.bi_start, "bi_end": seg.bi_end,
+                    "start_price": seg.start.price},
+            "break_bar": i,
+            "break_price": bars[i].low if up else bars[i].high,
+            "rule": "段起点被反向跌破/升破必须在破位前同向极值终结",
+        }
+        # 破位前是否存在 >=3 笔的合法切割点（端点在推进侧）。
+        # 有 -> 算法本应已切，属实现缺陷，阻断；
+        # 无 -> 该段本身是 1~2 笔伪段（上一段终点取早了），另记 unresolved，不在此门内强切。
+        cut = None
+        for j in range(seg.bi_start + 2, seg.bi_end + 1, 2):
+            if bis[j].end.extreme_src >= i:
+                break
+            if j - seg.bi_start + 1 < 3:
+                continue
+            px = bis[j].end.price
+            if (px > seg.start.price) if up else (px < seg.start.price):
+                cut = j
+                break
+        if cut is None:
+            detail["unresolved_reason"] = "破位前无 >=3 笔的同向切割点（1~2 笔伪段）"
+            if audit is not None:
+                audit.record(G2_SEGMENT_BREAK_START, level=seg.level, object_id=seg.idx,
+                             bar=i, action="unresolved", detail=detail)
+            return
+        detail["cut_pen"] = cut
+        if audit is not None:
+            audit.record(G2_SEGMENT_BREAK_START, level=seg.level, object_id=seg.idx,
+                         bar=i, action="blocked", detail=detail)
+        raise StructureGateError(
+            G2_SEGMENT_BREAK_START,
+            f"seg{seg.idx} {seg.direction} 起点 {seg.start.price} 在 bar {i} 被反向破位",
+            detail)
+
 
 class StructureGateError(RuntimeError):
     """结构不变量失败。异常本身即「阻断上游派生」的信号。"""

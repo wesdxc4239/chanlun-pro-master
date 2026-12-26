@@ -145,3 +145,90 @@ def test_rung_cuts_are_feature_not_3_plus_3(built):
         assert b.seg_start == a.seg_end + 1
         assert b.direction != a.direction
     assert all(r.seg_count >= 3 for r in rungs)
+
+
+def test_no_segment_breaks_its_start(built):
+    """硬不变量：破位前存在合法切割点时，段必须已在切割点终结。
+
+    修复前本样本有 7 段破起点（42/48/78/96/103/148/151），全部由 break_start 规则切掉。
+    剩余 1 段（10-24 09:40 down）破位前只有 1 笔同向极值，切下去会不足 3 笔 -> 无合法
+    切割点，单独登记为 NO_CUT_POINT（不在此不变量内，需另行裁定，未用别的手段凑）。
+    """
+    bars, eng = built
+    cut_bad, no_cut = [], []
+    for s in eng.segments.segments:
+        up = s.direction == "up"
+        brk = None
+        for i in range(s.start.extreme_src + 1, s.end.extreme_src + 1):
+            if (bars[i].low < s.start.price) if up else (bars[i].high > s.start.price):
+                brk = i
+                break
+        if brk is None:
+            continue
+        cut = None
+        for j in range(s.bi_start + 2, s.bi_end + 1, 2):
+            if eng.bi.bis[j].end.extreme_src >= brk:
+                break
+            if j - s.bi_start + 1 < 3:
+                continue
+            px = eng.bi.bis[j].end.price
+            if (px > s.start.price) if up else (px < s.start.price):
+                cut = j
+                break
+        row = (s.idx + 1, s.direction, s.start.extreme_src, _t(bars, s.start.extreme_src))
+        if cut is None:
+            no_cut.append(row)
+        else:
+            cut_bad.append(row + (cut,))
+    assert cut_bad == []
+    assert [(x[1], x[3]) for x in no_cut] == [("down", "2025-10-24 09:40")]
+
+
+def test_seg103_terminates_before_start_break(built):
+    """seg103 必须在 10-30 10:35 / 4025.70 终结（破位前同向极值），并从该极值起新段。"""
+    bars, eng = built
+    starts = [i for i, b in enumerate(bars) if b.dt.strftime("%Y-%m-%d %H:%M") == "2025-10-30 09:55"]
+    assert starts, "样本缺 10-30 09:55"
+    s0 = starts[0]
+    seg = next((x for x in eng.segments.segments if x.start.extreme_src == s0), None)
+    assert seg is not None, "10-30 09:55 起没有线段"
+    assert seg.direction == "up"
+    assert (_t(bars, seg.end.extreme_src), round(seg.end.price, 2)) == ("2025-10-30 10:35", 4025.70)
+    assert seg.case == "break_start"
+    nxt = next((x for x in eng.segments.segments if x.bi_start == seg.bi_end + 1), None)
+    assert nxt is not None and nxt.direction == "down"
+    assert (nxt.start.extreme_src, round(nxt.start.price, 2)) == (
+        seg.end.extreme_src, round(seg.end.price, 2))
+
+
+def test_window_segments_do_not_break_start(built):
+    """重点窗口 2025-10-30 09:37 ~ 11-14 10:37：除已登记的无切点伪段外，不得破起点。"""
+    bars, eng = built
+    w0 = next(i for i, b in enumerate(bars) if b.dt.strftime("%Y-%m-%d %H:%M") == "2025-10-30 09:37")
+    w1 = next(i for i, b in enumerate(bars) if b.dt.strftime("%Y-%m-%d %H:%M") == "2025-11-14 10:37")
+    bad = []
+    for s in eng.segments.segments:
+        if not (w0 <= s.start.extreme_src <= w1):
+            continue
+        up = s.direction == "up"
+        for i in range(s.start.extreme_src + 1, min(s.end.extreme_src, w1) + 1):
+            if (bars[i].low < s.start.price) if up else (bars[i].high > s.start.price):
+                bad.append((s.idx + 1, s.direction, _t(bars, i)))
+                break
+    assert bad == []
+
+
+def test_seg103_terminates_before_start_break(built):
+    """seg103 必须在 10-30 10:35 / 4025.70 终结（破位前同向极值），并从该极值起新段。"""
+    bars, eng = built
+    starts = [i for i, b in enumerate(bars) if b.dt.strftime("%Y-%m-%d %H:%M") == "2025-10-30 09:55"]
+    assert starts, "样本缺 10-30 09:55"
+    s0 = starts[0]
+    seg = next((x for x in eng.segments.segments if x.start.extreme_src == s0), None)
+    assert seg is not None, "10-30 09:55 起没有线段"
+    assert seg.direction == "up"
+    assert (_t(bars, seg.end.extreme_src), round(seg.end.price, 2)) == ("2025-10-30 10:35", 4025.70)
+    nxt = next((x for x in eng.segments.segments if x.bi_start == seg.bi_end + 1), None)
+    assert nxt is not None and nxt.direction == "down"
+    assert (nxt.start.extreme_src, round(nxt.start.price, 2)) == (
+        seg.end.extreme_src, round(seg.end.price, 2))

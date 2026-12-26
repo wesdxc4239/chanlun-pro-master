@@ -21,7 +21,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .config import ChanConfig
-from .gates import AuditLog, check_segment_chain
+from .gates import AuditLog, check_segment_chain, check_segment_start_break
 from .inclusion import is_contained
 from .types import Bar, Bi, FeatureElement, Segment
 
@@ -167,6 +167,7 @@ class SegmentBuilder:
             k, case, meta = found
             seg = self._make(self.cur_start, k, case=case, meta=meta)
             check_segment_chain(seg, self.segments[-1] if self.segments else None, self.audit)
+            check_segment_start_break(seg, self.bis, self.bars, self.audit)
             out.append(seg)
             self.segments.append(seg)
             self.cur_start = k + 1
@@ -208,16 +209,80 @@ class SegmentBuilder:
         """
         s = self.cur_start
         up = self.cur_dir == "up"
+        skipped = None   # 因「孤峰让位」跳过的更早合法端点 (k, case, meta)
         for k in range(s + 2, len(self.bis), 2):
+            # 2026-12-27 硬规则：段起点一旦被反向破位，必须停在破位前的同向极值，
+            # 不得等到特征序列分型（本样本 seg103：10-30 10:35 / 4025.70）。
+            # 但若破位之前已有被「孤峰让位」跳过的合法端点，优先用该端点：
+            # 否则会把本应独立的内层线段吞进本段（一段含多段）。
+            brk = self._start_break_end(s, k, up)
+            if brk is not None:
+                if (skipped is not None
+                        and self.bis[skipped[0]].end.extreme_src < brk[1]["break_bar"]):
+                    return skipped
+                return brk[0], "break_start", brk[1]
             ctx = self._build_ctx(s, k, up)
             res = self._resolve_end(s, k, up, ctx, k)
             if res is None:
                 continue
             # 起始单笔是孤峰时，若紧随其后的反向笔已能独立成段，则本段应让位于它。
             if allow_yield and self._leading_spike(s, up) and self._has_inner_segment(s, res[0], up):
+                if skipped is None:
+                    skipped = res
                 continue
             return res
+        if skipped is not None:
+            return skipped
         return None
+
+    def _start_break_end(self, s: int, k: int, up: bool):
+        """段起点被反向破位 -> 返回 (破位前同向极值笔, meta)；否则 None。
+
+        规则（2026-12-27 发起人硬不变量，一般化，不针对任何段特判）：
+        同向段运行中，若反向走势跌破（向上段）/升破（向下段）段起点，本段必须在
+        破位前的同向极值处终结，并从该极值起新的一段；不得等特征序列分型。
+        只作用于线段层（走势段层 level="seg2" 不动）。
+        """
+        if self.bars is None or self.level == "seg2":
+            return None
+        start_bar = self.bis[s].start.extreme_src
+        start_px = self.bis[s].start.price
+        end_bar = self.bis[k].end.extreme_src
+        brk = None
+        for i in range(start_bar + 1, min(end_bar, len(self.bars) - 1) + 1):
+            b = self.bars[i]
+            if (b.low < start_px) if up else (b.high > start_px):
+                brk = i
+                break
+        if brk is None:
+            return None
+        best = None
+        for j in range(s + 2, k + 1, 2):
+            if self.bis[j].end.extreme_src >= brk:
+                break
+            if not self._segment_ok(s, j, up):
+                continue
+            p = self.bis[j].end.price
+            if best is None or ((p > self.bis[best].end.price) if up
+                                else (p < self.bis[best].end.price)):
+                best = j
+        if best is None:
+            return None
+        meta = {
+            "rule": "段起点被反向跌破/升破：在破位前同向极值终结（不待特征序列分型）",
+            "case": "break_start",
+            "gap": False,
+            "gap_closed": False,
+            "elements": [],
+            "merged_tail": [],
+            "confirm_bar": brk,
+            "break_bar": brk,
+            "start_price": start_px,
+            "break_price": self.bars[brk].low if up else self.bars[brk].high,
+            "extreme_pen": best,
+            "extreme_price": self.bis[best].end.price,
+        }
+        return best, meta
 
     def _leading_spike(self, s: int, up: bool) -> bool:
         """起始同向笔是否是孤峰：比随后两条同向笔终点更极端。"""

@@ -146,6 +146,46 @@ def audit(repo: Path) -> dict:
               "end": [b.end.extreme_src, t(b.end.extreme_src), round(b.end.price, 2)],
               "dist": b.end.extreme_src - b.start.extreme_src}
              for b in bis if b.end.extreme_src - b.start.extreme_src < 4]
+    # 9b 段起点破位（2026-12-27 硬不变量）：有合法切割点却未切 = 违规
+    start_break = []
+    for s in segs:
+        up = s.direction == "up"
+        brk = None
+        for i in range(s.start.extreme_src + 1, s.end.extreme_src + 1):
+            if (bars[i].low < s.start.price) if up else (bars[i].high > s.start.price):
+                brk = i
+                break
+        if brk is None:
+            continue
+        cut = None
+        for j in range(s.bi_start + 2, s.bi_end + 1, 2):
+            if bis[j].end.extreme_src >= brk:
+                break
+            if j - s.bi_start + 1 < 3:
+                continue
+            px = bis[j].end.price
+            if (px > s.start.price) if up else (px < s.start.price):
+                cut = j
+                break
+        start_break.append({
+            "seg": s.idx + 1, "dir": s.direction,
+            "start": [s.start.extreme_src, t(s.start.extreme_src), round(s.start.price, 2)],
+            "end": [s.end.extreme_src, t(s.end.extreme_src), round(s.end.price, 2)],
+            "break": [brk, t(brk), round(bars[brk].low if up else bars[brk].high, 2)],
+            "cut_pen": cut,
+            "class": "CUT_AVAILABLE" if cut is not None else "NO_CUT_POINT",
+        })
+    rung_start_break = []
+    for r in rungs:
+        up = r.direction == "up"
+        for i in range(r.start.extreme_src + 1, r.end.extreme_src + 1):
+            if (bars[i].low < r.start.price) if up else (bars[i].high > r.start.price):
+                rung_start_break.append({
+                    "rung": r.idx, "dir": r.direction,
+                    "start_price": round(r.start.price, 2),
+                    "break": [i, t(i), round(bars[i].low if up else bars[i].high, 2)],
+                })
+                break
     # 9 全量：端点是否为分型/原始特征序列极值
     fx_bars = {(f.extreme_src, round(f.price, 2)) for f in eng.fractals.fractals}
     endpoint_not_fx = []
@@ -181,6 +221,12 @@ def audit(repo: Path) -> dict:
         "multi_segment": {"count": len(multi), "sample": multi[:20],
                           "legal_inner_count": len(legal_inner),
                           "legal_inner_sample": legal_inner[:20]},
+        "start_break": {"count": len(start_break),
+                        "cut_available": sum(1 for x in start_break if x["cut_pen"] is not None),
+                        "no_cut_point": sum(1 for x in start_break if x["cut_pen"] is None),
+                        "items": start_break,
+                        "rung_count": len(rung_start_break),
+                        "rung_items": rung_start_break},
         "near_0919_1306": near,
         "gap_bi": {"gap_bar": gap_i, "enclosing_bis": gap_bi,
                    "gap_as_own_bi": gap_as_bi, "v1": gap_v1},
