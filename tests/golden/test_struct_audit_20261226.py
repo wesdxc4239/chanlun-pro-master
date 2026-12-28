@@ -18,7 +18,7 @@ from chanstruct.config import ChanConfig
 from chanstruct.engine import ChanEngine
 from chanstruct.feed import CsvBarFeed
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CSV = ROOT / "_work" / "sh000001_1m.csv"
 
 

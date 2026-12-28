@@ -181,7 +181,7 @@ def test_confirmed_at_not_before_endpoint(name):
 
 # ------------------------------------------------------------------ fuzz
 @pytest.mark.parametrize("kind", ["delete", "duplicate", "raise_open"])
-@pytest.mark.parametrize("group", range(30))
+@pytest.mark.parametrize("group", range(34))
 def test_fuzz_chain_invariants(kind, group):
     """扰动后链与时间戳不变量仍成立（链连续性由切分路径保证，不依赖数据规整）。
 
@@ -191,6 +191,16 @@ def test_fuzz_chain_invariants(kind, group):
     eng = _fuzz_engine(kind, group)
     assert chain_problems(eng.segments.segments, eng.bi.bis) == []
     assert timestamp_problems(eng.bi.bis, eng.segments.segments) == []
+    # PR1.5-1A：走势段时间戳/状态/账本与未确认线段引用同样保持 0 违规。
+    segs = eng.segments.segments
+    for r in eng.rungs.rungs:
+        assert r.tentative == (r.state == "未确认"), f"R{r.idx} state/tentative 不一致"
+        if not r.tentative:
+            assert r.confirmed_at is not None and r.confirmed_at >= r.end.extreme_src
+        assert r.seg_end < len(segs), f"R{r.idx} 引用未确认线段"
+    for a, b in zip(eng.rungs.rungs, eng.rungs.rungs[1:]):
+        assert b.seg_start == a.seg_end + 1 and b.start.price == a.end.price
+        assert a.direction != b.direction
 
 
 def test_fuzz_mutations_are_consequential():
@@ -200,7 +210,7 @@ def test_fuzz_mutations_are_consequential():
     - 抬高开盘：30 组结构指纹与基准完全一致 —— 结构层只吃 high/low，open 不得进入结构。
     """
     changed = {"delete": 0, "duplicate": 0, "raise_open": 0}
-    for group in range(30):
+    for group in range(34):
         base = ChanEngine(ChanConfig(), symbol=f"base-{group}")
         base.rebuild(list(_window(group)))
         sig = structure_signature(base)

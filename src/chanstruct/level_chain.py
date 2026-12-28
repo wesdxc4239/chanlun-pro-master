@@ -6,11 +6,11 @@
 """
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, List, Sequence
+from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 from .config import ChanConfig
 from .segment import SegmentBuilder
-from .types import Bi
+from .types import Bi, Segment
 
 LEVELS = ("3K", "笔", "线段", "走势段", "高一级走势段")
 RANK = {name: i for i, name in enumerate(LEVELS)}
@@ -92,6 +92,43 @@ def _make_upper_bis(rungs: Sequence[Any]) -> List[Bi]:
     return out
 
 
+def build_upper(rungs: Sequence[Any], cfg: Optional[ChanConfig] = None) -> List[Segment]:
+    """高一级走势段唯一 Builder（引擎与报告共用，不得由报告脚本另行拼装）。
+
+    走势段当作“笔”喂给同一套特征序列引擎；已闭合的段全部非 tentative。
+    引擎对尾部剩余线段不会自动收口（本样本只覆盖到 80%），因此这里显式补一根
+    覆盖到最后一个走势段的尾段，且**只允许最后一根** tentative。
+    """
+    if not rungs:
+        return []
+    builder = SegmentBuilder(cfg or ChanConfig(), "L4", standardize_first=False)
+    for bi in _make_upper_bis(rungs):
+        builder.feed(bi)
+    out: List[Segment] = list(builder.segments)
+    start = out[-1].bi_end + 1 if out else 0
+    if start < len(rungs):
+        first, last = rungs[start], rungs[-1]
+        direction = "up" if last.end.price > first.start.price else "down"
+        out.append(Segment(
+            idx=len(out),
+            direction=direction,
+            start=first.start,
+            end=last.end,
+            bi_start=start,
+            bi_end=len(rungs) - 1,
+            bi_count=len(rungs) - start,
+            case="tail",
+            level="L4",
+            born_at=first.born_at,
+            confirmed_at=None,
+            tentative=True,
+        ))
+    for seg in out[:-1]:
+        seg.tentative = False
+    return out
+
+
+
 def build_level_chain(merged: Sequence[Any], bis: Sequence[Any],
                       segments: Sequence[Any], rungs: Sequence[Any]) -> Dict[str, Any]:
     k3_nodes = [_k3_for_bi(merged, b) for b in bis]
@@ -117,11 +154,7 @@ def build_level_chain(merged: Sequence[Any], bis: Sequence[Any],
         raise LevelChainError(f"走势段内无线段级中枢：{miss_rung[:8]}")
 
     rung_ctrs = _rung_triples(rungs)
-    upper_bis = _make_upper_bis(rungs)
-    builder = SegmentBuilder(ChanConfig(), "L2")
-    upper_segs = []
-    for bi in upper_bis:
-        upper_segs.extend(builder.feed(bi))
+    upper_segs = build_upper(rungs)
 
     ranks = [RANK[name] for name in LEVELS]
     if ranks != list(range(len(LEVELS))):

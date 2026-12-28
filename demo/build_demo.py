@@ -208,7 +208,7 @@ def main() -> None:
     eng.rebuild(bars)
 
     # ---------- 缺口三分类（口径 v1.0） ----------
-    eng.snapshot()  # 触发 _finalize_structure，保证分类与最终线段链一致
+    snap = eng.snapshot().to_dict()  # 触发 _finalize_structure，保证分类与最终线段链一致
     gap_rep = eng.gap_report()
     gap_switch = []
     for _en in (False, True):
@@ -313,7 +313,9 @@ def main() -> None:
 
     lc = build_level_chain(eng.inclusion.merged, eng.bi.bis,
                            eng.segments.segments, eng.rungs.rungs)
-    up_count = int(lc["counts"]["高一级走势段"]) + 1
+    # 高一级走势段由引擎唯一 Builder 产出，报告只读取快照字段，不另行拼装。
+    upper = snap["upper"]
+    up_count = len(upper)
     lead_segs = eng.rungs.rungs[0].seg_start if eng.rungs.rungs else 0
 
     # ---------- 灰点：未修复的背驰 / 三类点（仅为占位） ----------

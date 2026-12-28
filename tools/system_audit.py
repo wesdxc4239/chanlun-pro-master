@@ -165,26 +165,18 @@ snap_has_upper = "upper" in snap.to_dict()
 check("CHK-024", snap_has_upper, "StructureSnapshot 含 upper（高一级走势段）", f"keys={list(snap.to_dict().keys())}",
       "高一级走势段不在系统快照/引擎内，由 _work/make_struct_report.py 事后用 level_chain 拼装")
 lc = build_level_chain(eng.inclusion.merged, eng.bi.bis, segs, rungs)
-ub = []
-b2 = SegmentBuilder(ChanConfig(), "L2")
-for i, r in enumerate(rungs):
-    from chanstruct.types import Bi
-    ub.extend(b2.feed(Bi(idx=i, direction=r.direction, start=r.start, end=r.end,
-                         merged_span=max(1, r.seg_count), raw_span=max(1, r.seg_count),
-                         rule="level:走势段", born_at=r.born_at, confirmed_at=r.confirmed_at,
-                         tentative=r.tentative)))
-uc = b2.current()
-n_upper = len(ub) + (1 if uc is not None else 0)
-check("CHK-025", len(lc["upper"]) == n_upper == 2,
-      "day: level_chain.upper 与报告脚本 up_objs 数量一致=2",
-      f"level_chain.upper={len(lc['upper'])} report_path={n_upper}",
-      "build_level_chain 不回填 current()，同一模块同一次计算两条路径 1 vs 2")
-up_objs = ub + ([uc] if uc else [])
+# 高一级走势段只走引擎唯一 Builder，审查脚本不得自行拼装第二条路径。
+from chanstruct.level_chain import build_upper  # noqa: E402
+up_objs = build_upper(rungs)
+check("CHK-025", len(lc["upper"]) == len(up_objs) == 2,
+      "day: level_chain.upper 与唯一 Builder（build_upper）数量一致=2",
+      f"level_chain.upper={len(lc['upper'])} builder={len(up_objs)}",
+      "两处都调用 build_upper；不再有“报告脚本另拼一条路径”")
 cov_end = up_objs[-1].end.extreme_src if up_objs else None
 check("CHK-026", cov_end is not None and cov_end >= rungs[-1].end.extreme_src,
       "高一级走势段覆盖到最后一个走势段终点",
       f"upper_end={cov_end} last_rung_end={rungs[-1].end.extreme_src} uncovered_ratio={(rungs[-1].end.extreme_src - (cov_end or 0))/rungs[-1].end.extreme_src:.1%}",
-      "把走势段当笔喂 SegmentBuilder(L2)，后 1/3 无分型；且 L2 级别名与 SL3/L4 冲突")
+      "build_upper 显式补一根覆盖到末段的尾段，且只允许最后一根 tentative")
 
 # ============================================================ D. 中枢与嵌套
 piv_not_in_rung = [p.idx for p in pivs if not any(r.seg_start <= p.seg_start and p.seg_end <= r.seg_end for r in rungs)]

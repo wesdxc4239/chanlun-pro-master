@@ -26,6 +26,7 @@ class StructureSnapshot:
     segments: List[Dict[str, Any]] = field(default_factory=list)
     pivots: List[Dict[str, Any]] = field(default_factory=list)
     rungs: List[Dict[str, Any]] = field(default_factory=list)
+    upper: List[Dict[str, Any]] = field(default_factory=list)
     trends: List[Dict[str, Any]] = field(default_factory=list)
     divergences: List[Dict[str, Any]] = field(default_factory=list)
     signals: List[Dict[str, Any]] = field(default_factory=list)
@@ -45,6 +46,7 @@ class StructureSnapshot:
             "segments": self.segments,
             "pivots": self.pivots,
             "rungs": self.rungs,
+            "upper": self.upper,
             "trends": self.trends,
             "divergences": self.divergences,
             "signals": self.signals,

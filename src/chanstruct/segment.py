@@ -97,13 +97,16 @@ class SegmentBuilder:
 
     def __init__(self, cfg: ChanConfig, level: str = "1m", bars: Optional[Sequence[Bar]] = None,
                  forbidden: Optional[Sequence[int]] = None, reverse_scan: bool = False,
-                 audit: Optional[AuditLog] = None):
+                 audit: Optional[AuditLog] = None, standardize_first: bool = True):
         self.cfg = cfg
         self.level = level
         self.bars = bars
         self.bis: List[Bi] = []
         self.segments: List[Segment] = []
         self.audit = audit if audit is not None else AuditLog()
+        # 走势段层（level="seg2"）的输入首元已由 _first_fractal_start 选定，
+        # 不得在内部再跑一次“首段标准化”，否则会跳过前 1~2 条线段造成断链。
+        self.standardize_first = standardize_first
         self.cur_start = 0
         self.cur_dir: Optional[str] = None
         # 兼容旧调用签名；新口径不再有“笔破坏禁忌端点”与“校正重建”分叉。
@@ -142,7 +145,7 @@ class SegmentBuilder:
     def _drain(self) -> List[Segment]:
         out: List[Segment] = []
         while True:
-            if not self.segments and len(self.bis) >= 6:
+            if not self.segments and len(self.bis) >= 6 and self.standardize_first:
                 # 2026-12-26 裁定 R2：首段标准化。首段不得从第 1 笔的起点直接起划，
                 # 必须跳过引导笔，让首段起点落在引导序列的极值（本样本 09-01 09:52）。
                 first = self._first_start()

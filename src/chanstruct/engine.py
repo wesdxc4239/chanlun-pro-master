@@ -16,6 +16,7 @@ from .divergence import Divergence, DivergenceDetector
 from .fractal import FractalDetector, detect_fractals
 from .gates import AuditLog
 from .inclusion import InclusionProcessor, process_inclusion_batch
+from .level_chain import build_upper
 from .macd import Macd
 from .pivot import PivotBuilder
 from .rungs import RungBuilder
@@ -37,9 +38,11 @@ class ChanEngine:
         self.inclusion = InclusionProcessor(self.cfg)
         self.fractals = FractalDetector(self.cfg, self.bars)
         self.bi = BiBuilder(self.cfg, self.bars, audit=self.audit)
-        self.segments = SegmentBuilder(self.cfg, self.cfg.level, self.bars, audit=self.audit)
-        self.pivots = PivotBuilder(self.cfg, self.cfg.level, self.bars)
-        self.rungs = RungBuilder(self.cfg, self.cfg.level, self.bars)
+        # 级别用统一枚举（笔 L1 / 线段 L2 / 走势段 L3 / 高一级 L4）；
+        # `cfg.level` 只是显示周期（1m/5m/30m/日），不参与结构级别判定。
+        self.segments = SegmentBuilder(self.cfg, "L2", self.bars, audit=self.audit)
+        self.pivots = PivotBuilder(self.cfg, "L2", self.bars)
+        self.rungs = RungBuilder(self.cfg, "L3", self.bars, audit=self.audit)
         self.trends: List = []
         self.divergences: List[Divergence] = []
         self.signals = SignalBuilder(self.cfg, symbol, self.cfg.level)
@@ -144,7 +147,7 @@ class ChanEngine:
         if not self.segments.bis:
             return
         self.segments.recompute()
-        pb = PivotBuilder(self.cfg, self.cfg.level, self.bars)
+        pb = PivotBuilder(self.cfg, "L2", self.bars)
         for seg in self.segments.segments:
             pb.feed(seg)
         self.pivots = pb
@@ -173,11 +176,10 @@ class ChanEngine:
         if cur_seg is not None and include_tentative:
             segs_out.append(cur_seg.to_dict())
 
-        # 第 1 级走势段：由线段与线段中枢全量构建（阶段 0 不做增量）
-        rung_segs = list(segs)
-        if cur_seg is not None:
-            rung_segs.append(cur_seg)
-        self.rungs.rebuild(rung_segs, self.pivots.pivots)
+        # 第 1 级走势段：只吃已确认线段（与中枢同一本账），未确认尾段不进走势段层。
+        self.rungs.rebuild(list(segs), self.pivots.pivots)
+        # 高一级走势段：与 level_chain 共用唯一 Builder，不在报告脚本里另行拼装。
+        upper = build_upper(self.rungs.rungs)
         gaps_out = [g.to_dict() for g in self.gap_report().gaps]
 
         return StructureSnapshot(
@@ -192,6 +194,7 @@ class ChanEngine:
             segments=segs_out,
             pivots=[p.to_dict() for p in self.pivots.pivots],
             rungs=[r.to_dict() for r in self.rungs.rungs],
+            upper=[u.to_dict() for u in upper],
             trends=[t.to_dict() for t in self.trends],
             divergences=[d.to_dict() for d in self.divergences],
             signals=[s.to_dict() for s in self.signals.signals],

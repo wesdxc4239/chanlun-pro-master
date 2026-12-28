@@ -19,8 +19,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from chanstruct.config import ChanConfig  # noqa: E402
 from chanstruct.engine import ChanEngine  # noqa: E402
 from chanstruct.feed import CsvBarFeed  # noqa: E402
-from chanstruct.level_chain import _make_upper_bis, build_level_chain  # noqa: E402
-from chanstruct.segment import SegmentBuilder  # noqa: E402
+from chanstruct.level_chain import build_level_chain  # noqa: E402
 
 CSV = ROOT / "_work" / "sh000001_1m.csv"
 TPL = ROOT / "_work" / "struct_template.html"
@@ -95,23 +94,17 @@ def main() -> Dict[str, Any]:
                        "et": dt(segs_raw[min(b, len(segs_raw) - 1)]["end"]["dt"])})
 
     # ---- 高一级走势段 / 走势段中枢 ----
+    # 高一级走势段只读引擎快照（唯一 Builder），不得在此另行拼装。
     lc = build_level_chain(eng.inclusion.merged, eng.bi.bis,
                            eng.segments.segments, eng.rungs.rungs)
-    ub = _make_upper_bis(eng.rungs.rungs)
-    u_builder = SegmentBuilder(ChanConfig(), "L2")
-    up_objs = []
-    for x in ub:
-        up_objs.extend(u_builder.feed(x))
-    up_cur = u_builder.current()
-    if up_cur is not None:
-        up_objs.append(up_cur)
+    up_objs = snap["upper"]
     uppers: List[Dict[str, Any]] = []
     for k, u in enumerate(up_objs, 1):
-        uppers.append({"i": k, "dir": u.direction,
-                       "sb": int(u.start.extreme_src), "eb": int(u.end.extreme_src),
-                       "sp": float(u.start.price), "ep": float(u.end.price),
-                       "st": dt(u.start.dt), "et": dt(u.end.dt),
-                       "tent": bool(getattr(u, "tentative", False))})
+        uppers.append({"i": k, "dir": u["direction"],
+                       "sb": int(u["start"]["extreme_src"]), "eb": int(u["end"]["extreme_src"]),
+                       "sp": float(u["start"]["price"]), "ep": float(u["end"]["price"]),
+                       "st": dt(u["start"]["dt"]), "et": dt(u["end"]["dt"]),
+                       "tent": bool(u.get("tentative", False))})
     rung_centers = int(lc["counts"]["走势段中枢"])
 
     # ---- 自检 ----

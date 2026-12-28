@@ -348,8 +348,9 @@ class Pivot:
 class Rung:
     """第 1 级走势段（由线段及其中枢递归得到的一层）。
 
-    一个走势段由线段特征序列分型（或 9 段三三分组）切出；线段中枢可以横跨
-    多个走势段。切点状态只有"已确认/未确认"两态，确认口径见设计稿。
+    切点只取线段特征序列分型极值（口径 A0：9 段不作切分依据）；线段中枢可以横跨
+    多个走势段。`tentative=True` ⇔ `state="未确认"`，其余段必须带
+    `confirmed_at >= 端点 bar`。对外主键是 start/end 的时间锚点（见 st/et）。
     """
 
     idx: int                         # 1 起的走势段编号
@@ -358,7 +359,7 @@ class Rung:
     end: Endpoint
     seg_start: int                   # 首根线段下标
     seg_end: int                     # 末根线段下标
-    level: str = "第1级"
+    level: str = "L3"
     pivot: Optional[int] = None      # 主要对应的线段中枢编号（可跨段共用）
     kind: str = "feature"            # feature / split / simple
     state: str = "未确认"             # 已确认 / 未确认
@@ -382,6 +383,10 @@ class Rung:
             "seg_start": self.seg_start,
             "seg_end": self.seg_end,
             "seg_count": self.seg_count,
+            # AUD-04：对外主键用时间锚点 st/et（取极值所在K线时间）；
+            # seg_start/seg_end 仅作内部调试下标。
+            "st": _dt(self.start.extreme_dt),
+            "et": _dt(self.end.extreme_dt),
             "level": self.level,
             "pivot": self.pivot,
             "kind": self.kind,

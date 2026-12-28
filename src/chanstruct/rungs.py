@@ -8,37 +8,49 @@
 1. 把线段作为走势段的特征序列元素，先划出线段特征序列分型，形成待确认点；
 2. 相邻顶底分型的第二特征序列元素极值相连：底分型取第二元素最低点为端点，
    顶分型取第二元素最高点为端点，由此构成走势段，必须涨跌交替、不得断连；
-3. 段内若无连续 9 段及以上线段中枢，该走势段成立；
-4. 若有 9 段及以上：以“前一段走势段终点”为锚，取中枢内第一个线段特征序列分型
-   作为该中枢第一段终点；若该分型落在第 9 段之后，按 3-3 分组，自上一段走势段
-   终点开始作为分组起点，三三一组构成走势段，剩余不足一组计入后续走势段；
-5. 末段保留 tentative；不再用“端点极值外推”制造空段；
-6. 段内拆分的触发只有两类：一是线段中枢扩展（该中枢自身或相邻同级别中枢达九段及
-   以上，即中枢延伸升级），二是中枢内线段达九段及以上；两者都要求中枢核心三条线段
-   严格落在段内，拆成 趋势段 / 中枢核心段 / 趋势段。仅“段内存在一个普通中枢”
-   不构成拆分理由；
-7. 每段至少三条线段，且段内至少存在连续三条有重叠区间的线段；不满足者并入前一段。
-   不允许同向相邻或断连。
+3. 切点只取线段特征序列分型极值；9 段只作级别升级的触发/校验，不作切分依据
+   （口径 A0，2026-12-19）。不得按固定段数机械切分；
+4. 末段保留 tentative，其余段一律已确认；不再用“端点极值外推”制造空段；
+5. 每段至少三条线段，且段内至少存在连续三条有重叠区间的线段；不满足者并入前一段。
+   不允许同向相邻或断连；
+6. 确认语义单一：`tentative=True` ⇔ `state="未确认"`；已确认段必须有
+   `confirmed_at >= 端点 bar`（确认时点不早于端点，回放不得用未来数据）；
+7. `_normalize` 只允许“并入前一段 / 尾段闭合 / 同向合并”三类强制操作，且每次
+   改写都写入 `audit_events`（rule id / before / after / reason）；起点或方向若
+   无法由特征序列结果保持，直接报错，不得静默改写。
 """
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Sequence
 
 from .config import ChanConfig
+from .gates import AuditLog, StructureGateError
 from .segment import SegmentBuilder
 from .types import Bi, Pivot, Rung, Segment
+
+RUNG_MERGE = "RUNG_MERGE"
+"""短段并入前一段（改写前段终点）。"""
+RUNG_TAIL_CLOSE = "RUNG_TAIL_CLOSE"
+"""尾段闭合（把剩余线段并入末段）。"""
+RUNG_SAME_DIR_MERGE = "RUNG_SAME_DIR_MERGE"
+"""同向相邻段合并。"""
+RUNG_NORMALIZE_FORBIDDEN = "RUNG_NORMALIZE_FORBIDDEN"
+"""`_normalize` 被迫改起点/方向时的阻断事件。"""
 
 
 class RungBuilder:
     """把线段与线段中枢批量组合成第 1 级走势段。"""
 
-    def __init__(self, cfg: ChanConfig, level: str = "1d", bars: Optional[Sequence] = None):
+    def __init__(self, cfg: ChanConfig, level: str = "L3", bars: Optional[Sequence] = None,
+                 audit: Optional[AuditLog] = None):
         self.cfg = cfg
         self.level = level
         self.bars = bars
         self.segments: List[Segment] = []
         self.pivots: List[Pivot] = []
         self.rungs: List[Rung] = []
+        self.audit = audit if audit is not None else AuditLog()
+        self._seen_events: set = set()
 
     # ---------------- 对外 ----------------
     def rebuild(self, segments: Sequence[Segment], pivots: Sequence[Pivot]) -> List[Rung]:
@@ -61,15 +73,22 @@ class RungBuilder:
                             i0=s.bi_start + start0, i1=s.bi_end + start0, kind="feature",
                             extended=False, split=False))
 
-        raw = self._split_pivots(raw)
         raw = self._normalize(raw)
         if not raw:
             return self.rungs
 
         for k, r in enumerate(raw):
+            is_last = k == len(raw) - 1
             r["pivot"] = self._primary(r)
-            r["cut"] = self._cut(r, k == len(raw) - 1)
-            r["state"] = "已确认" if r["cut"]["status"] == "confirmed" else "未确认"
+            r["cut"] = self._cut(r, is_last)
+            end_seg = self.segments[r["i1"]]
+            # 确认时点 = 封闭该走势段的线段确认时点；不得早于端点 bar。
+            confirmed_at = None
+            if not is_last:
+                base = end_seg.confirmed_at
+                if base is None:
+                    base = end_seg.end.extreme_src
+                confirmed_at = max(base, end_seg.end.extreme_src)
             self.rungs.append(Rung(
                 idx=k + 1,
                 direction=r["direction"],
@@ -77,16 +96,17 @@ class RungBuilder:
                 end=r["end"],
                 seg_start=r["i0"],
                 seg_end=r["i1"],
-                level="第1级",
+                level="L3",
                 pivot=r["pivot"],
                 kind=r["kind"],
-                state=r["state"],
+                state="未确认" if is_last else "已确认",
                 cut=r["cut"],
                 extended=False,
                 born_at=self.segments[r["i0"]].start.extreme_src,
-                confirmed_at=None,
-                tentative=(k == len(raw) - 1),
-                evidence={"rule": r["kind"], "split": r["split"]},
+                confirmed_at=confirmed_at,
+                tentative=is_last,
+                evidence={"rule": r["kind"], "split": r["split"],
+                          "cut_status": r["cut"]["status"]},
             ))
         return self.rungs
 
@@ -106,7 +126,7 @@ class RungBuilder:
                  confirmed_at=self.segments[i].confirmed_at,
                  tentative=self.segments[i].tentative)
               for i in range(n)]
-        sb = SegmentBuilder(self.cfg, level="seg2", bars=self.bars)
+        sb = SegmentBuilder(self.cfg, level="seg2", bars=self.bars, standardize_first=False)
         sb.bis = ps
         up = ps[0].direction == "up"
         elems = sb._elements(0)
@@ -155,7 +175,7 @@ class RungBuilder:
                  confirmed_at=self.segments[start + p].confirmed_at,
                  tentative=self.segments[start + p].tentative)
               for p in range(m)]
-        sb = SegmentBuilder(self.cfg, level="seg2", bars=self.bars)
+        sb = SegmentBuilder(self.cfg, level="seg2", bars=self.bars, standardize_first=False)
         out: List[Segment] = []
         for p in ps:
             out.extend(sb.feed(p))
@@ -171,7 +191,8 @@ class RungBuilder:
                       born_at=ps[j].born_at, confirmed_at=ps[j].confirmed_at,
                       tentative=ps[j].tentative)
                    for k, j in enumerate(range(i, m))]
-            sb2 = SegmentBuilder(self.cfg, level="seg2", bars=self.bars)
+            sb2 = SegmentBuilder(self.cfg, level="seg2", bars=self.bars,
+                                 standardize_first=False)
             got: List[Segment] = []
             for b in sub:
                 got.extend(sb2.feed(b))
@@ -189,151 +210,126 @@ class RungBuilder:
             i = out[-1].bi_end + 1
         return out
 
-    # ---------------- 中枢拆解 ----------------
-    def _split_pivots(self, raw: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        # 2026-12-26 裁定 R4：走势段切点只取线段特征序列分型极值，不再做 9 段 3+3
-        # 机械分组，也不按中枢核心强拆。原 _split_pivots 的 3-3 分组会产生
-        # “3 段一段”的机械切点，且可能把中枢核心切成两半。
-        return raw
-
-    def _split_pivots_legacy(self, raw: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        big = [p for p in self.pivots
-               if p.state != "extending" and self._closed_end(p) - p.seg_start + 1 >= 9]
-        out: List[Dict[str, Any]] = []
-        for r in raw:
-            hit = next((p for p in big
-                        if min(self._closed_end(p), r["i1"]) - max(p.seg_start, r["i0"]) + 1 >= 9),
-                       None)
-            if hit is None:
-                # 中枢扩展（自身或相邻中枢达九段及以上）且核心严格位于段内：
-                # 按“趋势—盘整—趋势”拆开；仅一个普通中枢不拆
-                parts = self._split_by_pivot_core(r)
-                if parts is None:
-                    out.append(r)
-                else:
-                    out.extend(parts)
-                continue
-            a, b = hit.seg_start, self._closed_end(hit)
-            anchor = r["i0"] - 1              # 前一段走势段终点
-            first = self._first_fractal_end(max(a, r["i0"]), min(b, r["i1"]))
-            start = anchor + 1
-            if first is not None and a + 2 <= first <= a + 8 and first < r["i1"]:
-                seg = self._mk_from(start, first, hit.idx)
-                if seg is not None:
-                    out.append(seg)
-                start = first + 1
-            # 3-3 分组：剩余不足一组的线段并入本组（11 段 => 3+3+5）
-            j = start
-            while j <= r["i1"]:
-                end = j + 2
-                if r["i1"] - end < 3:
-                    end = r["i1"]
-                seg = self._mk_from(j, end, hit.idx)
-                if seg is not None:
-                    out.append(seg)
-                j = end + 1
-        return out
-
-    def _split_by_pivot_core(self, r: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
-        """段内中枢核心拆分——只在“中枢扩展”语境下触发。
-
-        触发条件仅两类（二者都要求中枢核心三条线段严格落在段内）：
-        a) 该中枢自身线段数达九段及以上（中枢延伸升级）；
-        b) 该中枢与相邻同级别中枢构成扩展：相邻中枢中存在九段及以上的延伸升级中枢。
-        仅“段内存在一个普通中枢”（如 P16，前后中枢均不足九段）不触发拆分。
-        拆成 趋势段 / 中枢核心段 / 趋势段，三段还须各自满足最小构成与涨跌交替。
-        """
-        i0, i1 = r["i0"], r["i1"]
-        for p in self.pivots:
-            a = p.seg_start
-            b = a + 2
-            if a <= i0 or b >= i1 or (a - i0) % 2 != 1:
-                continue
-            if not self._expansion_context(p):
-                continue
-            segs = [self._mk_from(i0, a - 1, p.idx), self._mk_from(a, b, p.idx),
-                    self._mk_from(b + 1, i1, p.idx)]
-            if any(s is None for s in segs):
-                continue
-            if not all(self._rung_ok(s) for s in segs):
-                continue
-            return segs
-        return None
-
-    def _expansion_context(self, p: Pivot) -> bool:
-        """中枢扩展：自身或相邻同级别中枢达到九段及以上（延伸升级）。"""
-        def n(q: Pivot) -> int:
-            return self._closed_end(q) - q.seg_start + 1
-
-        if n(p) >= 9:
-            return True
-        prev = next((q for q in reversed(self.pivots) if q.idx < p.idx), None)
-        nxt = next((q for q in self.pivots if q.idx > p.idx), None)
-        return (prev is not None and n(prev) >= 9) or (nxt is not None and n(nxt) >= 9)
-
-    def _first_fractal_end(self, a: int, b: int) -> Optional[int]:
-        """中枢内第一个线段特征序列分型的第三元素前一笔（即第一段终点）。"""
-        for i in range(a + 1, b):
-            x1, x2, x3 = self.segments[i - 1], self.segments[i], self.segments[i + 1]
-            h1 = max(x1.start.price, x1.end.price)
-            h2 = max(x2.start.price, x2.end.price)
-            h3 = max(x3.start.price, x3.end.price)
-            l1 = min(x1.start.price, x1.end.price)
-            l2 = min(x2.start.price, x2.end.price)
-            l3 = min(x3.start.price, x3.end.price)
-            if (h2 > h1 and h2 > h3) or (l2 < l1 and l2 < l3):
-                return i - 1
-        return None
-
-    def _mk_from(self, i0: int, i1: int, pidx: int) -> Optional[Dict[str, Any]]:
-        if i0 > i1:
-            return None
-        s0, s1 = self.segments[i0].start, self.segments[i1].end
-        return dict(direction="up" if s1.price > s0.price else "down",
-                    start=s0, end=s1, i0=i0, i1=i1, kind="split",
-                    extended=False, split=True)
-
+    # ---------------- 归一化（只允许三类强制，且必须留痕） ----------------
     def _normalize(self, raw: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         if not raw:
             return raw
-        # 新口径：每段至少三条线段，且段内必须存在连续三条有重叠区间的线段；
-        # 不满足的段（不足三条、或三条以上但全程无公共重叠）并入前一段。
+        # 1) 最小构成：不足三条线段 / 无连续三条重叠的段并入前一段（改写前段终点）。
         merged: List[Dict[str, Any]] = []
         for r in raw:
             if merged and not self._rung_ok(r):
                 prev = merged[-1]
+                want = "up" if r["end"].price > prev["start"].price else "down"
+                if want != prev["direction"]:
+                    # 并入会翻转前段方向：不得静默改写，保留短段并留痕（unresolved）。
+                    self._audit_unresolved(r, "短段并入前一段会翻转方向，保留为独立短段")
+                    merged.append(r)
+                    continue
+                before = self._snap(prev)
                 prev["i1"] = r["i1"]
                 prev["end"] = r["end"]
-                prev["direction"] = "up" if prev["end"].price > prev["start"].price else "down"
+                self._apply_direction(prev, "短段不满足最小构成，并入前一段")
+                self._audit(RUNG_MERGE, prev, before,
+                            "短段不满足最小构成（>=3 线段且存在连续三重叠），并入前一段")
                 continue
             merged.append(r)
-        # 末段闭合：剩余不足一段的线段并入末段，保证走势段覆盖到最后一条线段
+        # 2) 尾段闭合：只延伸到方向不翻转的最后一条线段；剩余不足一段的尾巴留痕不归属。
         last_seg = len(self.segments) - 1
         if merged and merged[-1]["i1"] < last_seg:
             last = merged[-1]
-            last["i1"] = last_seg
-            last["end"] = self.segments[last_seg].end
-            last["direction"] = "up" if last["end"].price > last["start"].price else "down"
-            if len(merged) >= 2 and merged[-2]["direction"] == last["direction"]:
-                prev = merged[-2]
-                prev["i1"] = last["i1"]
-                prev["end"] = last["end"]
-                merged.pop()
-        # 同向相邻：合并
+            j = last["i1"]
+            for cand in range(last_seg, last["i1"], -1):
+                want = ("up" if self.segments[cand].end.price > last["start"].price
+                        else "down")
+                if want == last["direction"]:
+                    j = cand
+                    break
+            if j > last["i1"]:
+                before = self._snap(last)
+                last["i1"] = j
+                last["end"] = self.segments[j].end
+                self._apply_direction(last, "尾段闭合")
+                self._audit(RUNG_TAIL_CLOSE, last, before,
+                            "剩余线段不足以独立成段，并入末段以覆盖到最后一条可闭合线段")
+            if last["i1"] < last_seg:
+                self._audit_unresolved(last, "尾部线段并入末段会翻转方向，"
+                                             "保留为未归属尾段（不改方向/起点）")
+        # 3) 同向相邻：合并（不改起点，只延后终点）。
         alt: List[Dict[str, Any]] = []
         for r in merged:
             if alt and alt[-1]["direction"] == r["direction"]:
+                before = self._snap(alt[-1])
                 alt[-1]["i1"] = r["i1"]
                 alt[-1]["end"] = r["end"]
+                self._apply_direction(alt[-1], "同向相邻合并")
+                self._audit(RUNG_SAME_DIR_MERGE, alt[-1], before,
+                            "相邻两段同向，合并为一段")
             else:
                 alt.append(r)
-        # 首尾相连：强制用前一段终点覆盖后一段起点
+        # 4) 链校验：起点必须就是前一段终点；不允许用“覆盖起点”来修补。
         for k in range(1, len(alt)):
-            alt[k]["start"] = alt[k - 1]["end"]
-            alt[k]["i0"] = alt[k - 1]["i1"] + 1
-        for k in range(1, len(alt)):
-            alt[k]["direction"] = "up" if alt[k]["end"].price > alt[k]["start"].price else "down"
+            prev, cur = alt[k - 1], alt[k]
+            if (cur["i0"] != prev["i1"] + 1
+                    or cur["start"].extreme_src != prev["end"].extreme_src
+                    or cur["start"].price != prev["end"].price):
+                self._block(cur, "走势段链不连续：起点/下标与上一段终点不一致，"
+                                 "禁止在归一化中改写起点")
+        # 5) 方向校验：方向只能由端点价推出，且必须交替；不一致即报错，不静默改写。
+        for k, r in enumerate(alt):
+            want = "up" if r["end"].price > r["start"].price else "down"
+            if r["direction"] != want:
+                self._block(r, f"方向与端点价不一致：记录 {r['direction']}，端点价应为 {want}")
+            if k and alt[k - 1]["direction"] == r["direction"]:
+                self._block(r, "相邻走势段同向，未合并即违反涨跌交替")
         return alt
+
+    # ---------------- 归一化辅助 ----------------
+    @staticmethod
+    def _snap(r: Dict[str, Any]) -> Dict[str, Any]:
+        return {"i0": r["i0"], "i1": r["i1"],
+                "start": r["start"].extreme_src, "end": r["end"].extreme_src,
+                "start_price": r["start"].price, "end_price": r["end"].price,
+                "direction": r["direction"]}
+
+    def _apply_direction(self, r: Dict[str, Any], reason: str) -> None:
+        """合并/延伸后重算方向；若与既有方向冲突则阻断（不得静默改方向）。"""
+        want = "up" if r["end"].price > r["start"].price else "down"
+        if r["direction"] != want:
+            self._block(r, f"{reason}导致方向翻转（{r['direction']} -> {want}）")
+        r["direction"] = want
+
+    def _audit(self, code: str, r: Dict[str, Any], before: Dict[str, Any],
+               reason: str) -> None:
+        """强制改写留痕：rule id / before / after / reason。"""
+        after = self._snap(r)
+        key = (code, before["i0"], before["i1"], after["i1"], after["direction"])
+        if key in self._seen_events:
+            return
+        self._seen_events.add(key)
+        self.audit.record(code, level="L3", object_id=before["i0"],
+                          bar=after["end"], action="forced_merge",
+                          detail={"rule": code, "before": before,
+                                  "after": after, "reason": reason})
+
+    def _audit_unresolved(self, r: Dict[str, Any], reason: str) -> None:
+        """无法在不改方向/起点的前提下归并的尾巴：只留痕，不阻断、不隐藏。"""
+        key = ("RUNG_UNRESOLVED", r["i0"], r["i1"], reason)
+        if key in self._seen_events:
+            return
+        self._seen_events.add(key)
+        self.audit.record("RUNG_UNRESOLVED", level="L3", object_id=r["i0"],
+                          bar=r["end"].extreme_src, action="unresolved",
+                          detail={"rule": "RUNG_UNRESOLVED", "rung": self._snap(r),
+                                  "reason": reason})
+
+    def _block(self, r: Dict[str, Any], reason: str) -> None:
+        detail = {"rule": RUNG_NORMALIZE_FORBIDDEN, "rung": self._snap(r),
+                  "reason": reason}
+        self.audit.record(RUNG_NORMALIZE_FORBIDDEN, level="L3",
+                          object_id=r["i0"], bar=r["start"].extreme_src,
+                          action="blocked", detail=detail)
+        raise StructureGateError(RUNG_NORMALIZE_FORBIDDEN, reason, detail)
+
 
     # ---------------- 辅助 ----------------
     def _rung_ok(self, r: Dict[str, Any]) -> bool:
