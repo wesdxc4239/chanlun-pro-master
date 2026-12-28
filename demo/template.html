@@ -94,6 +94,13 @@
 </header>
 
 <div class="wrap">
+  <h2>零、逐段明细 <em>默认只列重点区间 10-30 09:37 ~ 11-14 10:37；点击行把主图定位到该段并高亮</em></h2>
+  <div class="note" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+    <span id="segTableStat"></span>
+    <button id="segScopeBtn" style="padding:3px 9px;background:#0f172a;border:1px solid #28415f;border-radius:6px;color:#93c5fd;font-size:11px;cursor:pointer">看全部</button>
+  </div>
+  <div id="segTable" style="max-height:300px;overflow:auto;border:1px solid #1c2b42;border-radius:6px"></div>
+
   <h2>一、结构对账 <em>修复前 → 修复后；数字取自本次重建制品，不是手写</em></h2>
   <div class="recon" id="reconCards"></div>
   <div class="note" id="reconNote"></div>
@@ -167,7 +174,7 @@ const $ = (s,r=document)=>r.querySelector(s);
 const $$ = (s,r=document)=>Array.from(r.querySelectorAll(s));
 const fmt = (v,n=2)=> (v==null||Number.isNaN(v))?'—':Number(v).toFixed(n);
 const esc = s => String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const state = {replay:false, cursor:M.bar_count-1};
+const state = {replay:false, cursor:M.bar_count-1, segAll:false, hlSeg:null};
 const layers = {
   bi:()=>$('#lyBi').checked, seg:()=>$('#lySeg').checked,
   rung:()=>$('#lyRung').checked, ctr:()=>$('#lyCtr').checked,
@@ -253,6 +260,31 @@ function renderGap(){
     S/R 的 3 个 0 向量笔与虚拟缺口笔只输出 <span class="mono">synthetic</span> 描述，<b>未接入笔/线段主链</b>
     （本样本 R 类 ${G.counts.R} 处，接线层级待裁定）。`;
 }
+function renderSegTable(){
+  const all = D.segments || [];
+  const w = D.main && D.main.window;
+  const rows = state.segAll || !w ? all : all.filter(r=>r.sb>=w[0] && r.sb<=w[1]);
+  const scope = state.segAll ? '全样本' : '重点区间';
+  $('#segTableStat').innerHTML = `${scope} <b>${rows.length}</b> 段 / 全样本 ${all.length} 段` +
+    (state.segAll ? '' : '（10-30 09:37 ~ 11-14 10:37）') +
+    (state.hlSeg!=null ? ` · 已选中 #${state.hlSeg}` : '');
+  $('#segScopeBtn').textContent = state.segAll ? '只看重点区间' : '看全部';
+  const thc = '<th>段号</th><th>方向</th><th>起点时间</th><th>起点价</th><th>终点时间</th><th>终点价</th><th>笔数</th>';
+  const tb = rows.map(r=>{
+    const on = r.n===state.hlSeg;
+    return `<tr class="segrow${on?' on':''}" data-n="${r.n}" data-sb="${r.sb}" data-eb="${r.eb}"
+      style="cursor:pointer${on?';background:#1e2f52':''}">
+      <td class="mono">#${r.n}${r.tent?'*':''}</td>
+      <td style="color:${r.dir==='up'?'#ef4444':'#22c55e'}">${r.dir==='up'?'↑ 上':'↓ 下'}</td>
+      <td class="mono">${esc(r.st)}</td><td class="mono">${fmt(r.sp)}</td>
+      <td class="mono">${esc(r.et)}</td><td class="mono">${fmt(r.ep)}</td>
+      <td class="mono">${r.nb}</td></tr>`;
+  }).join('');
+  $('#segTable').innerHTML = `<table style="width:100%;border-collapse:collapse;font-size:11.5px">
+    <thead style="position:sticky;top:0;background:#101a2b"><tr style="text-align:left;color:#8fa3bf">
+    ${thc}</thead><tbody>${tb||'<tr><td colspan="7" style="color:#9ca3af;padding:8px">无数据</td></tr>'}</tbody></table>`;
+}
+
 function renderChanged(){
   const rows = D.changed_segments || [];
   $('#changedSegs').innerHTML = rows.length ? rows.map(r=>
@@ -307,7 +339,7 @@ function makeChart(host, data, opt){
   const cv = $('.cv', host), ov = $('.ovl', host), ctx = cv.getContext('2d'), octx = ov.getContext('2d');
   const tip = $('.tip', host);
   const N = data.n, perDay = data.perDay || 240;
-  let view = {i0:0, i1:N-1}, G=null, hover=null, drag=null, raf=0;
+  let view = {i0:0, i1:N-1}, G=null, hover=null, drag=null, raf=0, hlSeg=null;
   const MIN_SPAN = 40;
 
   const schedule = ()=>{ if(raf) return; raf=requestAnimationFrame(()=>{raf=0; draw();}); };
@@ -499,6 +531,10 @@ function makeChart(host, data, opt){
     if(layers.rung()) drawLines(data.layers.rung,'#a855f7',2.2,'#',1.2,true);
     if(layers.seg()) drawLines(data.layers.seg,'#3b82f6',1.5,'S',2.4,false);
     if(layers.bi()) drawLines(data.layers.bi,'#8b98ad',0.9,'b',3.2,false);
+    if(hlSeg!=null){                                  // 逐段明细选中高亮（仅在原绘制之追加一层）
+      const hs=(data.layers.seg||[]).filter(o=>o.i===hlSeg);
+      if(hs.length) drawLines(hs,'#fde047',4.2,'S',2.4,false);
+    }
     drawGray();
     if(hover!=null) drawCross(hover);
   }
@@ -578,6 +614,8 @@ function makeChart(host, data, opt){
   window.addEventListener('resize',resize);
   function setWindow(i0,i1){ view={i0:Math.max(0,i0), i1:Math.min(N-1,i1)}; clamp(); schedule(); }
   return {draw, resize, setSpan, setWindow, get view(){return view;},
+    setHl(n){ hlSeg=(n==null?null:+n); schedule(); },
+    get hlSeg(){ return hlSeg; },
     setEnd(c){ const span=view.i1-view.i0; view.i1=c; view.i0=Math.max(0,c-span); clamp(); schedule(); }};
 }
 
@@ -623,12 +661,24 @@ function buildAll(){
 }
 
 /* ---------------- 交互 ---------------- */
+function bindSegRows(){
+  $$('#segTable .segrow').forEach(tr=>tr.onclick=()=>{
+    const n=+tr.dataset.n, sb=+tr.dataset.sb, eb=+tr.dataset.eb;
+    const span=Math.max(eb-sb, 24), pad=Math.round(span*0.15);
+    mainChart.setWindow(sb-pad, eb+pad);
+    mainChart.setHl(n);
+    state.hlSeg=n;
+    renderSegTable(); bindSegRows();
+  });
+}
 function bind(){
   $$('input[type=checkbox]').forEach(x=>{
     if(x.id==='replayOn') return;
     x.onchange=()=>{ mainChart.draw(); };
   });
   $$('.cseg').forEach(b=>b.onclick=()=>{ mainChart.setWindow(+b.dataset.i0, +b.dataset.i1); });
+  $('#segScopeBtn').onclick=()=>{ state.segAll=!state.segAll; state.hlSeg=null; mainChart.setHl(null); renderSegTable(); bindSegRows(); };
+  bindSegRows();
   $$('.toolbar button').forEach(b=>b.onclick=()=>{
     $$('.toolbar button').forEach(x=>x.classList.remove('on'));
     b.classList.add('on');
@@ -661,6 +711,7 @@ renderHead();
 renderRecon();
 renderFounder();
 renderGap();
+renderSegTable();
 renderChanged();
 renderHealth();
 renderUnrepaired();

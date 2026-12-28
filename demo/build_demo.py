@@ -533,8 +533,19 @@ def main() -> None:
         "range": manifest["range"],
     }
 
+    # 全量逐段明细（供页面自查：段号/方向/起止 bar 与时间与价/笔数）
+    seg_rows = [{
+        "n": s.idx + 1, "dir": s.direction,
+        "sb": int(s.start.extreme_src), "st": bars[s.start.extreme_src].dt.strftime("%Y-%m-%d %H:%M"),
+        "sp": round(float(s.start.price), 2),
+        "eb": int(s.end.extreme_src), "et": bars[s.end.extreme_src].dt.strftime("%Y-%m-%d %H:%M"),
+        "ep": round(float(s.end.price), 2),
+        "nb": int(s.bi_count), "tent": bool(s.tentative),
+    } for s in all_segs]
+
     payload = {
         "manifest": manifest,
+        "segments": seg_rows,
         "meta": {"symbol": args.symbol, "name": args.name,
                  "range": manifest["range"], "bars": len(bars)},
         "reconciliation": reconciliation,
