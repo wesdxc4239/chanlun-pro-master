@@ -193,14 +193,17 @@ check("CHK-031", not cut_b, "走势段边界不切穿中枢",
       "RungBuilder 按特征序列/3-3 切，PivotBuilder 全局滑窗找中枢，两者互不知情；无 center⊆rung 校验")
 piv_field_bad = []
 for p in pivs:
-    win = segs[p.seg_start:p.seg_start + 3]
-    zg2 = min(max(s.start.price, s.end.price) for s in win)
-    zd2 = max(min(s.start.price, s.end.price) for s in win)
-    if abs(zg2 - p.zg) > 1e-6 or abs(zd2 - p.zd) > 1e-6:
-        piv_field_bad.append((p.idx, round(p.zg, 2), round(zg2, 2)))
-check("CHK-032", not piv_field_bad, "Pivot.zg/zd == 由 evidence.g/d（线段端点价）复算",
+    ev = p.evidence
+    if abs(min(ev["range_hi"]) - p.zg) > 1e-6 or abs(max(ev["range_lo"]) - p.zd) > 1e-6:
+        piv_field_bad.append((p.idx, round(p.zg, 2)))
+    if ev.get("price_basis") != "range":
+        piv_field_bad.append(("basis", p.idx))
+    if "struct_hi" not in ev or "g" not in ev:
+        piv_field_bad.append(("struct", p.idx))
+check("CHK-032", not piv_field_bad,
+      "Pivot.zg/zd == range_hi/range_lo（区间极值，同源）",
       f"mismatch={len(piv_field_bad)} {piv_field_bad}",
-      "zg/zd 用 _ext() 的原始K线区间极值，evidence.g/d 却写线段端点价：同一对象两种价源，C22 差 0.39")
+      "A2：zg/zd/gg/dd 全用原始K high/low；struct_hi/lo（旧 g/d）只作锚点/方向/展示，禁止与 range 混比")
 # leave_seg semantic
 leave_first = [p.idx for p in pivs if p.leave_seg is not None and p.evidence.get("third_point", {}).get("seg") != p.leave_seg]
 check("CHK-033", not leave_first, "每条封口中枢 leave_seg == third_point.seg",
@@ -219,9 +222,10 @@ check("CHK-034", not leave_bad, "leave_seg 沿自身方向越出中枢边界（�
       "leave_seg 是封口/回抽段，24/25 的端点并不在自身方向越界；下游把它当离开段即系统性误判")
 # level vocabulary
 lv_names = {p.level for p in pivs} | {r.level for r in rungs} | {s.level for s in segs}
-check("CHK-035", lv_names == {"L2", "L3"} or lv_names == {"L1", "L2"},
-      "统一级别枚举（口径 §0.2：L1 笔/L2 线段/L3 走势段/L4 高一级）", f"engine level strings={sorted(lv_names)}",
-      "引擎里同时存在 '1m'（segment/pivot）与 '第1级'（rung）；v9 用 'SL2/SL3'；口径用 L1–L4")
+check("CHK-035", lv_names <= {"L1", "L2", "L3", "L4"} and "L4" in lv_names,
+      "统一级别枚举（口径 §0.2：L1 笔/L2 线段/L3 走势段/L4 高一级）",
+      f"engine level strings={sorted(lv_names)}",
+      "A1：线段中枢 L3，seg_count>=9 升级 L4；走势段 L3；周期名只作显示")
 
 # ============================================================ E. 背驰 / 买卖点
 check("CHK-040", len(snap.divergences) == len(rep) == 5,
@@ -375,6 +379,27 @@ check("CHK-062", 'p0["seg_start"] < rs[0]["seg_end"] < p0["seg_end"]' not in tes
       "回归基线不锁定「中枢横跨走势段」旧方言",
       f"test_rungs locks cross-rung={'p0["seg_start"] < rs[0]["seg_end"] < p0["seg_end"]' in test_rungs}",
       "tests/test_rungs.py L95-96 把跨段中枢写成断言；修 CHK-030 时该测试必然失败，需随口径重定基线")
+
+# ============================================================ F. A1 / A2（2026-12-28）
+up_centers = [p for p in pivs if p.level_up]
+check("CHK-063",
+      len(up_centers) == 7 and all(
+          p.seg_count >= 9 and p.level == "L4" and p.upgraded_from == "L3"
+          and p.upgrade_rule == "seg_count>=9" for p in up_centers),
+      "A1：seg_count>=9 的线段中枢升级 L4（单个对象，共 7 个）",
+      f"upgraded={[(p.idx + 1, p.seg_count) for p in up_centers]}",
+      "升级不改 ZG/ZD 公式；只在原对象上改 level，不复制、不重复计数")
+g4 = snap.cross_rung_violations
+check("CHK-064",
+      len(g4) == 16 and all(not v["level_up"] for v in g4),
+      "A1/G4：未升级中枢跨段进 cross_rung_violations（16 个，禁止挪切点）",
+      f"violations={len(g4)} centers={[v['center'] for v in g4]}",
+      "升级中枢（seg_count>=9）可跨段；未升级中枢必须 center⊆rung，本轮只记录不改切点")
+check("CHK-065",
+      all(p.evidence.get("price_basis") == "range" for p in pivs),
+      "A2：全部中枢判定价源 = range（原始K high/low）",
+      f"bases={sorted({p.evidence.get('price_basis') for p in pivs})}",
+      "struct_hi/lo 仅锚点/方向/展示；同一判定两端必须同为 range")
 
 # ============================================================ 输出
 lines = []

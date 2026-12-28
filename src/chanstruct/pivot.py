@@ -22,7 +22,24 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence
 
 from .config import ChanConfig
+from .spec import Level, resolve_level
 from .types import Bar, Pivot, Segment
+
+_LEVEL_ORDER = [Level.L1, Level.L2, Level.L3, Level.L4]
+
+
+def center_level(part_level: str) -> str:
+    """中枢级别 = 构件级别 + 1（口径 A8/A1）。
+
+    构件是线段（L2）时中枢为 L3；若传入的是展示用周期名（30m 等，未登记别名），
+    保留旧行为原样返回，避免把显示周期误当级别。
+    """
+    try:
+        lv = resolve_level(part_level)
+    except ValueError:
+        return part_level
+    i = _LEVEL_ORDER.index(lv)
+    return _LEVEL_ORDER[min(i + 1, len(_LEVEL_ORDER) - 1)].value
 
 
 class PivotBuilder:
@@ -84,6 +101,7 @@ class PivotBuilder:
         p.seg_end = idx
         self._track_band(p, idx)
         p.state = "extending"
+        self._refresh_upgrade(p)
         p.evidence.setdefault("extend_segs", []).append(idx)
         p.evidence.setdefault("state_path", []).append({
             "seg": idx, "dt": self.segments[idx].end.dt.date().isoformat(),
@@ -122,6 +140,7 @@ class PivotBuilder:
         }
         p.evidence["close_seg"] = idx - 1
         p.evidence["close_dt"] = self.segments[idx - 1].end.dt.date().isoformat()
+        self._refresh_upgrade(p)
         # 仅用于图形标注：最后一段（封口段）里价格最后一次触及上沿/下沿的那根K线。
         # 不参与判定，中枢的封口线段、区间、段数与三类点都不变。
         p.evidence["end_mark"] = self._end_mark(self.segments[idx - 1], edge, kind == "buy3")
@@ -237,6 +256,7 @@ class PivotBuilder:
         direction = self.segments[enter].direction if enter is not None else win[0].direction
         gg = max(self._ext(x, True)[0] for x in win)
         dd = min(self._ext(x, False)[0] for x in win)
+        base_level = center_level(win[0].level)
         p = Pivot(
             idx=len(self.pivots),
             direction=direction,
@@ -247,19 +267,26 @@ class PivotBuilder:
             seg_start=s,
             seg_end=s + self.cfg.pivot_min_segments - 1,
             enter_seg=enter,
-            level=win[0].level,
+            level=base_level,
             state="extending",
             born_at=win[-1].start.extreme_src,
             confirmed_at=None,
             tentative=True,
             evidence={
-                "rule": "中枢 = 期初三根连续重叠；ZG=min(g1,g2,g3)，ZD=max(d1,d2,d3)；"
+                "rule": "中枢 = 期初三根连续重叠；ZG=min(range_hi)，ZD=max(range_lo)；"
                         "三类点出现即结束于三类点之前那一段的终点，终止位置取最后一次触及上/下沿的K线",
                 "segments": [s + i for i in range(self.cfg.pivot_min_segments)],
+                # A2：range = 原始K线 high/low；struct = 线段端点价（仅锚点/方向/展示）。
+                "range_hi": [self._ext(x, True)[0] for x in win],
+                "range_lo": [self._ext(x, False)[0] for x in win],
+                "struct_hi": [x.high for x in win],
+                "struct_lo": [x.low for x in win],
+                # 旧名别名，保留一版供下游读取；下一 PR 删除。
                 "g": [x.high for x in win],
                 "d": [x.low for x in win],
+                "price_basis": "range",
                 "enter_seg": enter,
-                "level_rule": "中枢级别取构成走势（线段）的级别，不按段数",
+                "level_rule": "中枢级别 = 构件级别 + 1；延伸 seg_count>=9 升级 L4",
                 "level_source": win[0].level,
                 "state_path": [{
                     "seg": s + self.cfg.pivot_min_segments - 1,
@@ -273,7 +300,23 @@ class PivotBuilder:
         self._active = p
         self._scan_from = s
         self.counts["formed"] += 1
+        self._refresh_upgrade(p)
         return p
+
+    def _refresh_upgrade(self, p: Pivot) -> None:
+        """A1：seg_count = 期初 3 段 + 延伸吸收段（不含封口段）；>=9 升级 L4。
+
+        升级不改区间公式：ZG/ZD 仍由期初 3 段 range 锁定，GG/DD 取全部吸收段 range。
+        升级中枢是**单个对象**，只是 level 从 L3 变为 L4，不复制、不在两处计数。
+        """
+        closed = p.evidence.get("close_seg")
+        end = closed if closed is not None else p.seg_end
+        p.seg_count = end - p.seg_start + 1
+        base = center_level(p.evidence.get("level_source", p.level))
+        p.level_up = p.seg_count >= 9
+        p.level = "L4" if p.level_up else base
+        p.upgraded_from = base if p.level_up else None
+        p.upgrade_rule = "seg_count>=9" if p.level_up else None
 
     # ---------------- 查询 ----------------
     def current(self) -> Optional[Pivot]:

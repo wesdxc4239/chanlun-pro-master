@@ -294,7 +294,8 @@ def main() -> None:
     rung_layer = [{"i": r.idx, "dir": r.direction,
                    "s1": r.start.extreme_src, "e1": r.end.extreme_src,
                    "sp": r.start.price, "ep": r.end.price,
-                   "c1": r.confirmed_at, "tent": r.tentative} for r in eng.rungs.rungs]
+                   "c1": r.confirmed_at, "tent": r.tentative,
+                   "sub_of_center": r.sub_of_center} for r in eng.rungs.rungs]
 
     pivots = []
     for p in eng.pivots.pivots:
@@ -308,6 +309,10 @@ def main() -> None:
                        "gg": round(p.gg, 2), "dd": round(p.dd, 2),
                        "closed": p.leave_seg is not None,
                        "c1": p.confirmed_at if p.confirmed_at is not None else p.born_at,
+                       "level": p.level, "seg_count": p.seg_count,
+                       "level_up": p.level_up, "upgraded_from": p.upgraded_from,
+                       "spans_rungs": list(p.spans_rungs),
+                       "price_basis": p.evidence.get("price_basis"),
                        "third": ({"kind": third.get("kind"), "price": round(third["price"], 2),
                                   "src": third.get("src")} if third else None)})
 

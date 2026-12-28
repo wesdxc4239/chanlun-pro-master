@@ -16,7 +16,7 @@ from .divergence import Divergence, DivergenceDetector
 from .fractal import FractalDetector, detect_fractals
 from .gates import AuditLog
 from .inclusion import InclusionProcessor, process_inclusion_batch
-from .level_chain import build_upper
+from .level_chain import apply_center_layout, build_upper
 from .macd import Macd
 from .pivot import PivotBuilder
 from .rungs import RungBuilder
@@ -45,6 +45,7 @@ class ChanEngine:
         self.rungs = RungBuilder(self.cfg, "L3", self.bars, audit=self.audit)
         self.trends: List = []
         self.divergences: List[Divergence] = []
+        self.cross_rung_violations: List[Dict[str, Any]] = []
         self.signals = SignalBuilder(self.cfg, symbol, self.cfg.level)
 
     @property
@@ -98,7 +99,7 @@ class ChanEngine:
 
     def divergence_detect(self, seg_idx: int) -> Optional[Divergence]:
         return DivergenceDetector(self.cfg, self.cfg.level).detect(
-            seg_idx, self.segments.segments, self.pivots.pivots, self.macd
+            seg_idx, self.segments.segments, self.pivots.pivots, self.macd, self.bars
         )
 
     # ---- 缺口（口径 v1.0：三分类 S/K/R，只读分类，不改结构） ----
@@ -178,6 +179,8 @@ class ChanEngine:
 
         # 第 1 级走势段：只吃已确认线段（与中枢同一本账），未确认尾段不进走势段层。
         self.rungs.rebuild(list(segs), self.pivots.pivots)
+        # A1 + G4：回填中枢 spans_rungs / 走势段 sub_of_center，记录跨段违规（不挪切点）。
+        self.cross_rung_violations = apply_center_layout(self.pivots.pivots, self.rungs.rungs)
         # 高一级走势段：与 level_chain 共用唯一 Builder，不在报告脚本里另行拼装。
         upper = build_upper(self.rungs.rungs)
         gaps_out = [g.to_dict() for g in self.gap_report().gaps]
@@ -195,6 +198,7 @@ class ChanEngine:
             pivots=[p.to_dict() for p in self.pivots.pivots],
             rungs=[r.to_dict() for r in self.rungs.rungs],
             upper=[u.to_dict() for u in upper],
+            cross_rung_violations=list(self.cross_rung_violations),
             trends=[t.to_dict() for t in self.trends],
             divergences=[d.to_dict() for d in self.divergences],
             signals=[s.to_dict() for s in self.signals.signals],

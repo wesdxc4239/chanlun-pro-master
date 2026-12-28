@@ -153,11 +153,14 @@ def test_upper_is_produced_by_single_builder():
 
 
 def test_levels_use_ports_enum():
-    """结构层统一 L1–L4；周期名只作显示，不得出现在结构对象上。"""
+    """结构层统一 L1–L4；周期名只作显示，不得出现在结构对象上。
+
+    A1（2026-12-28）：线段中枢 = 构件+1 = L3，延伸 seg_count>=9 升级为 L4。
+    """
     eng = _engine("sh000001_1m")
     snap = eng.snapshot().to_dict()
     assert {s["level"] for s in snap["segments"]} == {"L2"}
-    assert {p["level"] for p in snap["pivots"]} == {"L2"}
+    assert {p["level"] for p in snap["pivots"]} <= {"L3", "L4"}
     assert {r["level"] for r in snap["rungs"]} == {"L3"}
     assert {u["level"] for u in snap["upper"]} == {"L4"}
     for legacy in ("1m", "第1级", "SL2"):

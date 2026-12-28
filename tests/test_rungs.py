@@ -126,5 +126,7 @@ def test_pivots_single_owner_and_levels_stable(snap):
         assert a["seg_end"] < b["seg_start"]
         assert a["leave_seg"] <= b["seg_start"]
     assert len({s["level"] for s in snap["segments"]}) == 1
-    assert len({p["level"] for p in ps}) == 1
+    # A1（2026-12-28）：线段中枢 L3，延伸 seg_count>=9 升级 L4；级别与段数一一对应，不漂移。
+    assert {p["level"] for p in ps} <= {"L3", "L4"}
+    assert all((p["level"] == "L4") == (p["seg_count"] >= 9) for p in ps)
     assert len({r["level"] for r in snap["rungs"]}) == 1

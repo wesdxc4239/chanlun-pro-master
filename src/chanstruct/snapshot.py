@@ -27,6 +27,7 @@ class StructureSnapshot:
     pivots: List[Dict[str, Any]] = field(default_factory=list)
     rungs: List[Dict[str, Any]] = field(default_factory=list)
     upper: List[Dict[str, Any]] = field(default_factory=list)
+    cross_rung_violations: List[Dict[str, Any]] = field(default_factory=list)
     trends: List[Dict[str, Any]] = field(default_factory=list)
     divergences: List[Dict[str, Any]] = field(default_factory=list)
     signals: List[Dict[str, Any]] = field(default_factory=list)
@@ -47,6 +48,7 @@ class StructureSnapshot:
             "pivots": self.pivots,
             "rungs": self.rungs,
             "upper": self.upper,
+            "cross_rung_violations": self.cross_rung_violations,
             "trends": self.trends,
             "divergences": self.divergences,
             "signals": self.signals,

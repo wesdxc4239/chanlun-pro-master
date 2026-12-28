@@ -316,6 +316,15 @@ class Pivot:
     confirmed_at: Optional[int] = None
     tentative: bool = True
     evidence: Dict[str, Any] = field(default_factory=dict)
+    # ---- A1（2026-12-28 修订）：中枢升级与走势段归属 ----
+    seg_count: int = 0
+    """中枢段数 = 期初 3 段 + 延伸吸收段，不含封口段。"""
+    level_up: bool = False
+    """延伸 seg_count >= 9 时升级。"""
+    upgraded_from: Optional[str] = None
+    upgrade_rule: Optional[str] = None
+    spans_rungs: List[int] = field(default_factory=list)
+    """中枢影响的走势段（进入段→离开段覆盖的 rung idx，1 起）。"""
 
     def contains(self, price: float) -> bool:
         return self.zd <= price <= self.zg
@@ -340,8 +349,23 @@ class Pivot:
             "born_at": self.born_at,
             "confirmed_at": self.confirmed_at,
             "tentative": self.tentative,
+            "seg_count": self.seg_count,
+            "level_up": self.level_up,
+            "upgraded_from": self.upgraded_from,
+            "upgrade_rule": self.upgrade_rule,
+            "spans_rungs": list(self.spans_rungs),
             "evidence": self.evidence,
         }
+
+    @property
+    def high(self) -> float:
+        """区间极值上沿（range：原始K high），不是线段端点价。"""
+        return self.gg
+
+    @property
+    def low(self) -> float:
+        """区间极值下沿（range：原始K low），不是线段端点价。"""
+        return self.dd
 
 
 @dataclass
@@ -368,6 +392,8 @@ class Rung:
     born_at: int = -1
     confirmed_at: Optional[int] = None
     tentative: bool = True
+    sub_of_center: Optional[int] = None
+    """被升级中枢跨过时记录该中枢编号（1 起）；None 表示不隶属于升级中枢。"""
     evidence: Dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -396,6 +422,7 @@ class Rung:
             "born_at": self.born_at,
             "confirmed_at": self.confirmed_at,
             "tentative": self.tentative,
+            "sub_of_center": self.sub_of_center,
             "evidence": self.evidence,
         }
 

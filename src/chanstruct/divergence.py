@@ -46,15 +46,22 @@ class BaseScorer:
 
     weights: Dict[str, float] = {"amplitude": 0.4, "area": 0.4, "slope": 0.2}
 
-    def metrics(self, seg: Segment, macd: Macd) -> Dict[str, float]:
+    def metrics(self, seg: Segment, macd: Macd, bars: Optional[Sequence[Any]] = None) -> Dict[str, float]:
         s, e = seg.start.extreme_src, seg.end.extreme_src
         duration = max(1, abs(e - s) + 1)
+        # A2：力度幅度一律用区间极值 range（原始K high/low），不用线段端点价 struct。
         amplitude = seg.amplitude
+        if bars is not None:
+            lo, hi = min(s, e), max(s, e)
+            if 0 <= lo <= hi < len(bars):
+                amplitude = max(bars[j].high for j in range(lo, hi + 1)) - \
+                    min(bars[j].low for j in range(lo, hi + 1))
         return {
             "amplitude": amplitude,
             "duration": float(duration),
             "area": macd.abs_area(min(s, e), max(s, e)),
             "slope": amplitude / duration,
+            "price_basis": "range",
         }
 
     def score(self, cur: Dict[str, float], ref: Dict[str, float]) -> float:
@@ -98,6 +105,7 @@ class DivergenceDetector:
         segments: Sequence[Segment],
         pivots: Sequence[Pivot],
         macd: Macd,
+        bars: Optional[Sequence[Any]] = None,
     ) -> Optional[Divergence]:
         if seg_idx >= len(segments):
             return None
@@ -108,8 +116,8 @@ class DivergenceDetector:
         ref = segments[ref_idx]
         if ref.direction != seg.direction:
             return None
-        cur_m = self.scorer.metrics(seg, macd)
-        ref_m = self.scorer.metrics(ref, macd)
+        cur_m = self.scorer.metrics(seg, macd, bars)
+        ref_m = self.scorer.metrics(ref, macd, bars)
         score = self.scorer.score(cur_m, ref_m)
         if score >= self.cfg.divergence_threshold:
             return None
