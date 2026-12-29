@@ -16,12 +16,16 @@
   a) `position_bar == born_at == struct_verdict_bar`（结构成立 bar：一类点 = `c.e`）；
   b) `confirmed_at == 源段 c1` 且 `born_at <= confirmed_at <= terminal_bar`（状态机终态 bar）；
   游标语义 `< born 不可见 / [born, confirmed) CANDIDATE / [confirmed, terminal) CONFIRMED / >= terminal 终态`。
-- `emits_signal=False`（A4b/A5 未签）：只做账本与状态，不产生交易指令。
+- `emits_signal=False`（A5 裁定：G18 是必要条件非自动触发，等 T1 复审；不翻开关）：只做账本与状态，不产生交易指令。
+- G24（A5 裁定）：三类点/PAN 的失效判定不得读 ATR/tolerance 参数，维持 ε=0 严格比较；
+  三类点终态与 `terminal_bar` 必须等于按严格式独立复算的结果。
 
 旧 51 条流式信号（`signals.py` 产出）整表归档 `deprecated`，不混入本账本。
 """
 from __future__ import annotations
 
+import ast
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from .config import ChanConfig
@@ -559,6 +563,79 @@ def assert_direction(signals: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return bad
 
 
+# ---------------------------------------------------------------- G24 失效判定不读容差
+# A5 裁定（2026-12-29，A5_SIGNED）：三类点/PAN 的 INVALIDATED 维持 ε=0 严格比较，
+# 不引入 ATR / 百分比容差带；0.05×ATR14 只在回测报告里登记为「最大安全上界」。
+STRICT_ONLY_FUNCS = ("_resolve", "third_class", "pan_watch")
+_TOLERANCE_PAT = ("atr", "tolerance")
+
+
+def _identifiers(node: ast.AST):
+    """收集函数体内出现的标识符：变量名 / 属性名 / 形参名 / 关键字名。"""
+    for n in ast.walk(node):
+        if isinstance(n, ast.Name):
+            yield n.id
+        elif isinstance(n, ast.Attribute):
+            yield n.attr
+        elif isinstance(n, ast.arg):
+            yield n.arg
+        elif isinstance(n, ast.keyword) and n.arg:
+            yield n.arg
+
+
+def assert_strict_invalidation(signals: Sequence[Dict[str, Any]],
+                               bars: Optional[Sequence[Bar]] = None,
+                               source_path: Optional[str] = None) -> List[Dict[str, Any]]:
+    """G24：失效判定不得读 ATR/tolerance 参数，且三类点终态须由 ε=0 严格式复算一致。
+
+    1) 静态：`_resolve` / `third_class` / `pan_watch` 的源码标识符集合中
+       不得出现 `atr*` 或 `tolerance`（AST 扫描，不看注释/字符串）；
+    2) 运行时：每条三类点的 `state` / `terminal_bar` 必须等于按
+       买点 `low < edge`、卖点 `high > edge` 严格式独立复算的结果。
+    违反即抛错（不许静默）。
+    """
+    path = Path(source_path or __file__)
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    bad: List[Dict[str, Any]] = []
+    seen_fn = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.FunctionDef) or node.name not in STRICT_ONLY_FUNCS:
+            continue
+        seen_fn.add(node.name)
+        hits = sorted({i for i in _identifiers(node)
+                       if any(p in i.lower() for p in _TOLERANCE_PAT)})
+        if hits:
+            bad.append({"rule": "G24", "reason": "失效判定读了容差参数",
+                        "func": node.name, "idents": hits})
+    for name in STRICT_ONLY_FUNCS:
+        if name not in seen_fn:
+            bad.append({"rule": "G24", "reason": "待扫函数缺失", "func": name})
+    if bars is not None:
+        last = len(bars) - 1
+        for x in signals:
+            if x.get("class") != 3:
+                continue
+            bullish = x["kind"] == "buy3"
+            edge = float(x["source"]["edge"])
+            conf = int(x["confirmed_at"])
+            stop = min(last, conf + HORIZON)
+            hit = None
+            for j in range(conf + 1, stop + 1):
+                if (bars[j].low < edge) if bullish else (bars[j].high > edge):
+                    hit = j
+                    break
+            want_state = "INVALIDATED" if hit is not None else "CONFIRMED"
+            want_term = hit if hit is not None else stop
+            if x.get("state") != want_state or x.get("terminal_bar") != want_term:
+                bad.append({"rule": "G24", "reason": "三类点终态非严格式复算结果",
+                            "pivot": x["source"]["pivot_id"], "bar": x["bar"],
+                            "state": x.get("state"), "want_state": want_state,
+                            "terminal_bar": x.get("terminal_bar"), "want_terminal": want_term})
+    if bad:
+        raise ValueError(f"G24 失效判定违规 {len(bad)} 条: {bad[:3]}")
+    return bad
+
+
 # ---------------------------------------------------------------- 三类点去重（pivot_id）
 def dedupe_third(rows: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     """去重键 = `pivot_id`：每中枢只留第一条，其余进 `duplicate_third`。"""
@@ -605,6 +682,8 @@ def build_signals(cfg: ChanConfig, divergences: Sequence[Dict[str, Any]],
     _funnel = (div_report or {}).get("funnel") or {}
     _rejects = (div_report or {}).get("rejects") or []
     pan_violations = assert_pan_ledger(signals, pan_divs, _funnel, _rejects)
+    # G24（A5 裁定）：三类/PAN 失效判定不读 ATR/tolerance，且三类点终态由严格式复算一致。
+    strict_violations = assert_strict_invalidation(signals, bars)
     counts = {
         "c1": len(first), "c2": len(second), "c3": len(deduped["signals"]),
         "c4": len(pan_dd["signals"]), "pan": len(pan_dd["signals"]),
@@ -652,6 +731,7 @@ def build_signals(cfg: ChanConfig, divergences: Sequence[Dict[str, Any]],
             "g20": len(anchor_violations),
             "g21": len(direction_violations),
             "g22": len(pan_violations),
+            "g24": len(strict_violations),
             "pan_types": _funnel.get("pan_types", 0),
             "accepted_pan": _funnel.get("accepted_pan", 0),
             "pan_by_reason": dict(_funnel.get("pan_by_reason") or {}),

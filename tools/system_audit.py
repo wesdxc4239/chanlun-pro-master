@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import collections
 import io
 import json
@@ -40,7 +41,9 @@ from chanstruct.engine import ChanEngine  # noqa: E402
 from chanstruct.feed import CsvBarFeed  # noqa: E402
 from chanstruct.level_chain import build_level_chain  # noqa: E402
 from chanstruct.segment import SegmentBuilder  # noqa: E402
-from chanstruct import divergence_v9 as v9  # noqa: E402
+# audit-only：v9 自 A5 裁定起为 LEGACY_ONLY（原地保留，仅供审计与证据复现），
+# 生产主链禁止引用；本行保留用于 CHK-005/006/041 的 legacy 复现核对。
+from chanstruct import divergence_v9 as v9  # noqa: E402  audit-only
 from chanstruct.types import Pivot  # noqa: E402
 from dataclasses import fields as dc_fields  # noqa: E402
 
@@ -119,12 +122,38 @@ check("CHK-005", len(rep) == len(DDIV) == 5 and all(x.kind == "CONSOLIDATION" fo
       "PivotBuilder 中枢 + v9.detect_divergences → 精确复现 demo 5 条",
       f"replicated={len(rep)} kinds={collections.Counter(x.kind for x in rep)}")
 
-# v9 自建中枢 vs PivotBuilder
-v9_cs = v9.build_centers(parts)
-check("CHK-006", len(v9_cs) == len(pivs),
-      "v9.build_centers(线段) 与 PivotBuilder 中枢数一致",
-      f"v9.build_centers={len(v9_cs)} vs PivotBuilder={len(pivs)}",
-      "同一层两套中枢算法：v9 先判离开再判重叠（L500），PivotBuilder 先判重叠再封口；demo 用 PivotBuilder，v9 单测用 build_centers")
+# A5 裁定（A5_SIGNED）：主链中枢只用 PivotBuilder；v9 标 LEGACY_ONLY，两套中枢编号不可互换，
+# 不再以「v9.build_centers 与 PivotBuilder 中枢数相等」作判据（差异只作审计登记）。
+def _legacy_refs(root: Path):
+    out = []
+    banned = {"divergence_v9", "build_centers", "build_trends"}
+    for f in (root / "src" / "chanstruct").rglob("*.py"):
+        if f.name == "divergence_v9.py":
+            continue
+        for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+            name = None
+            if isinstance(n, ast.Name):
+                name = n.id
+            elif isinstance(n, ast.Attribute):
+                name = n.attr
+            elif isinstance(n, ast.alias):
+                name = (n.name or "").split(".")[-1]
+            elif isinstance(n, ast.ImportFrom):
+                name = (n.module or "").split(".")[-1]
+            if name in banned:
+                out.append(f"{f.name}:{getattr(n, 'lineno', '?')}:{name}")
+    return out
+
+
+prod_v9_refs = _legacy_refs(REPO)
+v9_cs = v9.build_centers(parts)      # audit-only：登记差异，不作判据
+check("CHK-006", not prod_v9_refs and getattr(v9, "LEGACY_ONLY", None) is True
+      and v9.build_centers.legacy_only is True and v9.build_trends.legacy_only is True,
+      "主链只用 PivotBuilder（生产代码 0 处引用 v9.build_centers/build_trends；v9=LEGACY_ONLY）",
+      f"prod_refs={prod_v9_refs} LEGACY_ONLY={getattr(v9, 'LEGACY_ONLY', None)} "
+      f"v9_centers={len(v9_cs)} vs PivotBuilder={len(pivs)}（仅审计登记）",
+      "A5 裁定方案①：v9 原地保留 LEGACY_ONLY，仅供 audit 与证据复现；"
+      "旧判据「中枢数相等」作废——两套算法封口顺序不同，编号不可互换")
 
 # ============================================================ B. 线段层
 seg_breaks = [(a.idx, b.idx, a.end.extreme_src, b.start.extreme_src)

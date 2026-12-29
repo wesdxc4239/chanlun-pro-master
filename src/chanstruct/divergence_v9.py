@@ -46,6 +46,11 @@ UPPER_RUNG = "高一级走势段"
 
 CENTER_STATES = ("延伸", "离开", "破坏", "扩张", "新生")
 
+# A5 裁定方案①（2026-12-29，A5_SIGNED）：v9 原地保留为 LEGACY_ONLY——
+# 仅供审计（tools/system_audit.py）与证据复现（docs/audit/chanops_20261226/**），
+# 生产链路禁止引用 build_centers / build_trends；不删、不移目录、不加运行期 warning。
+LEGACY_ONLY = True
+
 
 class V9Error(AssertionError):
     """口径被破坏时抛出。"""
@@ -469,6 +474,10 @@ def build_centers(parts: Sequence[PartV9], *, min_parts: int = 3,
     """由次级别走势构造中枢。
 
     笔不能作中枢零件；K 线（tier -1）是基例允许的零件。
+
+    legacy_only=True（A5 裁定方案①）：本函数与 PivotBuilder 是两套口径
+    （v9 先判离开再判重叠，PivotBuilder 先判重叠再封口），中枢编号不可互换；
+    主链中枢只用 PivotBuilder，本函数仅供审计与证据复现，生产链路禁止调用。
     """
     for p in parts:
         if p.kind == BI:
@@ -565,6 +574,9 @@ def build_centers(parts: Sequence[PartV9], *, min_parts: int = 3,
     return out
 
 
+build_centers.legacy_only = True   # A5 方案①：审计/证据复现专用，不进生产主链
+
+
 def center_relation(prev: CenterV9, cur: CenterV9) -> str:
     """两中枢四支：先 GG/DD 判趋势，再 ZG/ZD + GG/DD 判扩张。"""
     if cur.gg < prev.dd:
@@ -610,7 +622,11 @@ def link_centers(centers: Sequence[CenterV9]) -> List[Dict[str, Any]]:
 
 def build_trends(centers: Sequence[CenterV9],
                  parts: Sequence[PartV9]) -> List[TrendV9]:
-    """只输出三类：趋势上涨 / 趋势下跌 / 盘整。方向取进入段。"""
+    """只输出三类：趋势上涨 / 趋势下跌 / 盘整。方向取进入段。
+
+    legacy_only=True（A5 裁定方案①）：走势类型主账本在 engine（R-TREND/R-TURN），
+    本函数仅供审计与证据复现，生产链路禁止调用。
+    """
     if not centers:
         return []
     groups: List[Tuple[List[CenterV9], Optional[str]]] = []
@@ -657,6 +673,9 @@ def build_trends(centers: Sequence[CenterV9],
                       "entry_dir": enter_dir,
                       "center_rel": rel}))
     return out
+
+
+build_trends.legacy_only = True    # A5 方案①：审计/证据复现专用，不进生产主链
 
 
 # ------------------------------------------------------------------ 力度

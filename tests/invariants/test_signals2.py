@@ -425,3 +425,59 @@ def test_g22_rejects_pan_leak():
                                     "divergence": {"kind": "PAN"}}})
     with pytest.raises(ValueError):
         assert_pan_ledger([leak], [{}], {}, [])
+
+
+# ---------------------------------------------------------------- G24（A5 裁定）
+# 改动前基线（d2e1712，A5 落地前）：19 条三类点终态 (state, terminal_bar) 冻结如下，
+# 用于证明「三类点终态与 terminal_bar 零 diff」。
+THIRD_TERMINAL_FROZEN = {
+    4: ("INVALIDATED", 4970), 6: ("CONFIRMED", 4686), 11: ("INVALIDATED", 6751),
+    15: ("CONFIRMED", 8494), 16: ("INVALIDATED", 9003), 21: ("CONFIRMED", 12387),
+    22: ("CONFIRMED", 12601), 23: ("CONFIRMED", 14226), 28: ("CONFIRMED", 16319),
+    30: ("INVALIDATED", 1208), 31: ("CONFIRMED", 1973), 33: ("CONFIRMED", 2813),
+    35: ("INVALIDATED", 5760), 36: ("CONFIRMED", 6246), 37: ("INVALIDATED", 6133),
+    38: ("INVALIDATED", 7264), 39: ("INVALIDATED", 7735), 40: ("INVALIDATED", 7880),
+    47: ("INVALIDATED", 15884),
+}
+
+
+def test_g24_third_points_terminal_zero_diff(snap):
+    """G24：19 条三类点终态 + terminal_bar 与 A5 落地前基线逐条零 diff。"""
+    rows = {x["source"]["pivot_id"]: (x["state"], x["terminal_bar"])
+            for x in snap.signals if x["class"] == 3}
+    assert len(rows) == 19
+    assert rows == THIRD_TERMINAL_FROZEN
+    assert sum(1 for st, _ in rows.values() if st == "INVALIDATED") == 10
+    assert sum(1 for st, _ in rows.values() if st == "CONFIRMED") == 9
+    assert snap.signals_report["funnel"]["g24"] == 0
+
+
+def test_g24_static_scan_and_strict_recompute(snap, bars):
+    """G24：AST 扫描失效判定不读 ATR/tolerance；终态须由 ε=0 严格式复算一致。"""
+    from chanstruct.signals2 import assert_strict_invalidation
+
+    # 正例：全样本 20 条信号（含 19 条三类点）复算一致
+    assert assert_strict_invalidation(snap.signals, bars) == []
+
+    # 反例①：失效判据读了 atr → 必须抛错
+    src = ("def _resolve(bars, confirmed_at):\n"
+           "    return bars[confirmed_at].low < bars[confirmed_at].atr14\n\n"
+           "def third_class(pivots, segs, bars, rungs=()):\n"
+           "    return []\n\n"
+           "def pan_watch(div, pivots, segs, bars):\n"
+           "    return None\n")
+    tmp = tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8")
+    tmp.write(src)
+    tmp.close()
+    try:
+        with pytest.raises(ValueError):
+            assert_strict_invalidation([], None, source_path=tmp.name)
+    finally:
+        Path(tmp.name).unlink()
+
+    # 反例②：把终态 bar 改掉 → 复算不符，必须抛错
+    one = next(x for x in snap.signals if x["class"] == 3)
+    bad = [dict(one, terminal_bar=one["terminal_bar"] + 1)]
+    with pytest.raises(ValueError):
+        assert_strict_invalidation(bad, bars)
+
