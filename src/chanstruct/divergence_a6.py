@@ -127,34 +127,87 @@ def pick_b(A: Pivot, B: Pivot, direction: str, segments: Sequence[Segment],
             "gap": 1, "gap_seg": e}
 
 
+def b_core_pos(A: Pivot, b_seg: int, cfg: ChanConfig) -> str:
+    """A6-R3：b 相对 A 核心的位置 ∈ {before, core_first, core_middle, core_last, after}。
+
+    核心 = A 的期初三段 `[seg_start, seg_start+min-1]`；`last_absorbed = A.seg_end`
+    在 A 有延伸时**晚于**核心末段，此时取核心末段作 b 必须改取 last_absorbed。
+    """
+    core_hi = min(A.seg_start + cfg.pivot_min_segments - 1, A.seg_end)
+    if b_seg < A.seg_start:
+        return "before"
+    if b_seg == A.seg_start:
+        return "core_first"
+    if b_seg < core_hi:
+        return "core_middle"
+    if b_seg == core_hi:
+        return "core_last"
+    return "after"
+
+
+def _seg_range(seg: Segment, bars: Optional[Sequence[Bar]]) -> Tuple[Optional[float], Optional[float]]:
+    if bars is None:
+        return None, None
+    i0, i1 = sorted((seg.start.extreme_src, seg.end.extreme_src))
+    if not (0 <= i0 <= i1 < len(bars)):
+        return None, None
+    return (max(bars[j].high for j in range(i0, i1 + 1)),
+            min(bars[j].low for j in range(i0, i1 + 1)))
+
+
 def g12_violations(A: Pivot, B: Pivot, b_seg: int, gap_seg: Optional[int],
                    direction: str, segments: Sequence[Segment],
-                   cfg: ChanConfig) -> List[Dict[str, Any]]:
+                   cfg: ChanConfig, bars: Optional[Sequence[Bar]] = None
+                   ) -> List[Dict[str, Any]]:
     """G12 `b_is_last_trend_leg`：b 是进入 B 前最后一条趋势方向段。
 
     - b 与 B 之间不得夹同向段；gap ≤ 1；gap 段必须是 B.enter_seg 且反向；
     - b 必须是 B.enter_seg 或 A 的引用位（depart_seg / last_absorbed）；
-    - b 不得落在 A 核心**内部**（核心末段即 A.seg_end，属引用位，允许）。
+    - **A6-R3**：`core_first` / `core_middle`（严格内部）一律拒（`b_in_A_core`）；
+      `core_last` 允许，但须 `b == A.last_absorbed`（有延伸必须取 last_absorbed，
+      否则 `b_not_last_absorbed`）且**同向越界**（up `range_hi>A.zg` / down
+      `range_lo<A.zd`，否则 `b_not_breakout`）。
     """
     out: List[Dict[str, Any]] = []
-    tag = {"rule": "G12", "b": b_seg, "gap_seg": gap_seg}
+    pos = b_core_pos(A, b_seg, cfg)
+    tag = {"rule": "G12", "b": b_seg, "gap_seg": gap_seg, "b_core_pos": pos}
+    # 1) 核心位置：core_first / core_middle 一律拒；core_last 须 last_absorbed + 越界
+    if pos in ("core_first", "core_middle"):
+        out.append({**tag, "code": "b_in_A_core",
+                    "reason": f"b 在 A 核心内（{pos}）"})
+    elif pos == "core_last":
+        if b_seg != A.seg_end:
+            out.append({**tag, "code": "b_not_last_absorbed",
+                        "reason": "A 有延伸时 b 必须取 last_absorbed"})
+        hi, lo = _seg_range(segments[b_seg], bars)
+        if hi is not None:
+            if direction == "up" and not hi > A.zg:
+                out.append({**tag, "code": "b_not_breakout",
+                            "reason": f"向上未越 A.ZG（range_hi={round(hi, 2)} <= {round(A.zg, 2)}）"})
+            if direction == "down" and not lo < A.zd:
+                out.append({**tag, "code": "b_not_breakout",
+                            "reason": f"向下未越 A.ZD（range_lo={round(lo, 2)} >= {round(A.zd, 2)}）"})
+    # 2) 引用位
+    if b_seg != B.enter_seg and b_seg not in (getattr(A, "leave_seg", None), A.seg_end):
+        out.append({**tag, "code": "b_not_A_ref",
+                    "reason": "b 不在 A 引用位（也非 B.enter_seg）"})
+    # 3) gap 规则
+    if gap_seg is not None:
+        if gap_seg != B.enter_seg:
+            out.append({**tag, "code": "gap_not_enter",
+                        "reason": "gap 段不是 B.enter_seg"})
+        if gap_seg - b_seg != 1:
+            out.append({**tag, "code": "gap_gt1", "reason": f"gap={gap_seg - b_seg} > 1"})
+        if segments[gap_seg].direction == direction:
+            out.append({**tag, "code": "gap_same_dir",
+                        "reason": "gap 段方向与趋势同向"})
+    # 4) b 与 B 之间不得夹同向段
     stop = gap_seg if gap_seg is not None else min(B.seg_start, len(segments))
     for j in range(b_seg + 1, stop):
         if segments[j].direction == direction:
-            out.append({**tag, "reason": "b 与 B 之间夹同向段"})
+            out.append({**tag, "code": "b_between_same_dir",
+                        "reason": "b 与 B 之间夹同向段"})
             break
-    if gap_seg is not None:
-        if gap_seg != B.enter_seg:
-            out.append({**tag, "reason": "gap 段不是 B.enter_seg"})
-        if gap_seg - b_seg != 1:
-            out.append({**tag, "reason": f"gap={gap_seg - b_seg} > 1"})
-        if segments[gap_seg].direction == direction:
-            out.append({**tag, "reason": "gap 段方向与趋势同向"})
-    if b_seg != B.enter_seg and b_seg not in (getattr(A, "leave_seg", None), A.seg_end):
-        out.append({**tag, "reason": "b 不在 A 引用位（也非 B.enter_seg）"})
-    core_hi = A.seg_start + cfg.pivot_min_segments - 1
-    if A.seg_start < b_seg < core_hi:
-        out.append({**tag, "reason": "b 在 A 核心内部"})
     return out
 
 
@@ -201,6 +254,8 @@ def build_divergences(
               "a_missing": 0, "c_invalid": 0, "b_eq_c": 0, "no_new_extreme": 0,
               "not_weaker": 0, "b_owned_by_core": 0, "gate_violation": 0,
               "g12_rejected": 0, "gap_invalid": 0,
+              "b_core_before": 0, "b_core_core_first": 0, "b_core_core_middle": 0,
+              "b_core_core_last": 0, "b_core_after": 0,
               "b_gap0": 0, "b_gap1_enter_pullback": 0,
               "accepted_trend": 0, "accepted_pan": 0}
     gate: List[Dict[str, Any]] = []
@@ -283,12 +338,15 @@ def build_divergences(
         # G12（A6-R2）：b 必须是进入 B 前最后一条趋势方向段
         if kind == "TREND":
             g12 = g12_violations(A, B, b_seg, b_pick["gap_seg"], t.direction,
-                                 segments, cfg)
+                                 segments, cfg, bars)
+            pos = b_core_pos(A, b_seg, cfg)
+            funnel[f"b_core_{pos}"] = funnel.get(f"b_core_{pos}", 0) + 1
             if g12:
                 funnel["g12_rejected"] += 1
-                rejects.append({"reason": "g12_b_not_last_leg", "chain": t.idx,
-                                "level": t.level, "kind": kind,
+                rejects.append({"reason": g12[0].get("code", "g12_b_not_last_leg"),
+                                "chain": t.idx, "level": t.level, "kind": kind,
                                 "detail": g12[0]["reason"], "b": b_seg,
+                                "b_core_pos": pos,
                                 "gap_seg": b_pick["gap_seg"]})
                 continue
 
@@ -341,6 +399,7 @@ def build_divergences(
             "b": b_u["idx"], "b_unit": b_u["type"],
             "b_seg": b_seg, "b_span": span_cur, "b_source": b_src,
             "b_dir": segments[b_seg].direction,
+            "b_core_pos": (b_core_pos(A, b_seg, cfg) if kind == "TREND" else None),
             "b_gap": (b_pick["gap"] if kind == "TREND" else None),
             "gap_seg": (b_pick["gap_seg"] if kind == "TREND" else None),
             "gap_dir": (segments[b_pick["gap_seg"]].direction

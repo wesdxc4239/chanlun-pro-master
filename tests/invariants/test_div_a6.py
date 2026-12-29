@@ -45,9 +45,10 @@ def _bars(ranges) -> list:
     return out
 
 
-def _piv(idx, seg_start, seg_end, enter, leave, level="L3", direction="up"):
+def _piv(idx, seg_start, seg_end, enter, leave, level="L3", direction="up",
+         zg=9.5, zd=0.5):
     return NS(idx=idx, seg_start=seg_start, seg_end=seg_end, enter_seg=enter,
-              leave_seg=leave, level=level, direction=direction)
+              leave_seg=leave, level=level, direction=direction, zg=zg, zd=zd)
 
 
 def _trend(idx, kind, direction, level, pivots):
@@ -133,11 +134,10 @@ def test_g12_same_dir_failure_never_falls_back_to_last_absorbed():
     pb = pick_b(A, B, "up", segs, ChanConfig())
     assert pb["status"] == "ok" and pb["seg"] == 4      # 同向强制，不退
     g12 = g12_violations(A, B, 4, None, "up", segs, ChanConfig())
-    assert any("核心内部" in g["reason"] for g in g12)
+    assert any(g["code"] == "b_in_A_core" for g in g12)
     rep = _run(segs, [A, B], bars, pivots=[0, 1])
     assert rep["divergences"] == []
-    assert [(r["reason"], r.get("detail")) for r in rep["rejects"]] == \
-        [("g12_b_not_last_leg", "b 在 A 核心内部")]
+    assert rep["rejects"][0]["reason"] == "b_in_A_core"
     assert all(d["b_source"] != "last_absorbed" for d in rep["divergences"])
 
 
@@ -248,3 +248,71 @@ def real_snap():
     csv = Path(__file__).resolve().parents[2] / "_work/sh000001_1m.csv"
     bars = list(CsvBarFeed(str(csv)))
     return ChanEngine(ChanConfig()).rebuild(bars)
+
+
+# ---------------------------------------------------------------- A6-R3（G12 边界）
+D8 = ["up", "down", "up", "down", "up", "down", "up", "down"]
+
+
+def _a6r3(dirs, A, B, ranges):
+    segs = _segs(dirs)
+    return segs, [A, B], _bars(ranges)
+
+
+def test_a6r3_core_last_allowed():
+    """b == A 核心末段（=last_absorbed）且同向越界 → 允许，打 core_last。"""
+    A = _piv(0, 0, 2, 0, 3, zg=9.5)
+    B = _piv(1, 3, 4, 2, 5)
+    segs, pivs, bars = _a6r3(D8, A, B, [(10, 0), (10, 0), (10, 0), (11, 5), (12, 5), (12, 5)])
+    rep = _run(segs, pivs, bars, pivots=[0, 1])
+    assert len(rep["divergences"]) == 1, rep["rejects"]
+    d = rep["divergences"][0]
+    assert d["b"] == 2 and d["b_core_pos"] == "core_last"
+    assert rep["funnel"]["b_core_core_last"] == 1
+
+
+def test_a6r3_core_first_rejected():
+    """b == A 核心首段 → b_in_A_core。"""
+    A = _piv(0, 2, 4, 1, 5)
+    B = _piv(1, 3, 4, 2, 5)
+    segs, pivs, bars = _a6r3(D8, A, B, [(10, 0)] * 5 + [(12, 5), (12, 5), (12, 5)])
+    rep = _run(segs, pivs, bars, pivots=[0, 1])
+    assert rep["divergences"] == []
+    assert rep["rejects"][0]["reason"] == "b_in_A_core"
+    assert rep["rejects"][0]["b_core_pos"] == "core_first"
+    assert rep["funnel"]["b_core_core_first"] == 1
+
+
+def test_a6r3_core_middle_rejected():
+    """b 严格在 A 核心内部（0 < b < core_hi）→ b_in_A_core。"""
+    dirs = ["up", "up", "down", "up", "down", "up", "down", "up"]
+    A = _piv(0, 0, 5, 0, 6)
+    B = _piv(1, 6, 7, 1, 8)
+    segs, pivs, bars = _a6r3(dirs, A, B, [(10, 0), (10, 0)] + [(11, 5)] * 4 + [(12, 5), (12, 5)])
+    rep = _run(segs, pivs, bars, pivots=[0, 1])
+    assert rep["divergences"] == []
+    assert rep["rejects"][0]["reason"] == "b_in_A_core"
+    assert rep["rejects"][0]["b_core_pos"] == "core_middle"
+    assert rep["funnel"]["b_core_core_middle"] == 1
+
+
+def test_a6r3_skip_last_absorbed_rejected():
+    """A 有延伸时取核心末段而非 last_absorbed → b_not_last_absorbed。"""
+    A = _piv(0, 0, 5, 0, 6)
+    B = _piv(1, 3, 4, 2, 5)
+    segs, pivs, bars = _a6r3(D8, A, B, [(10, 0)] * 3 + [(11, 5)] * 3 + [(12, 5), (12, 5)])
+    rep = _run(segs, pivs, bars, pivots=[0, 1])
+    assert rep["divergences"] == []
+    assert rep["rejects"][0]["reason"] == "b_not_last_absorbed"
+    assert rep["rejects"][0]["b_core_pos"] == "core_last"
+
+
+def test_a6r3_not_breakout_rejected():
+    """核心末段作 b 但未越过 A 边界（up: range_hi <= A.zg）→ b_not_breakout。"""
+    A = _piv(0, 0, 2, 0, 3, zg=20.0)
+    B = _piv(1, 3, 4, 2, 5)
+    segs, pivs, bars = _a6r3(D8, A, B, [(10, 0), (10, 0), (10, 0), (11, 5), (12, 5), (12, 5)])
+    rep = _run(segs, pivs, bars, pivots=[0, 1])
+    assert rep["divergences"] == []
+    assert rep["rejects"][0]["reason"] == "b_not_breakout"
+    assert "未越" in rep["rejects"][0]["detail"]
