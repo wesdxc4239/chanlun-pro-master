@@ -504,3 +504,88 @@ def test_rtrend_engine_counts_and_chain_gate():
     # 旧口径（enter 方向）会拒掉的 12 对中有成链的
     assert snap.trend_reject_stats.get("direction_legacy", 0) >= 1
     assert all(t["direction"] in ("up", "down") for t in trends)
+
+
+# ---------------------------------------------------------------- 1B-9 R-TURN 合成用例
+def test_rturn_turn_center_belongs_to_prev_chain():
+    """① sep(c1,c2)=up、sep(c2,c3)=down → [c1,c2] up 趋势 + c3 盘整。"""
+    from chanstruct.trend import assert_chain_gate, decompose
+    c1 = _mk_pivot(0, 10, 12, 9, 100.0, 90.0)
+    c2 = _mk_pivot(1, 14, 16, 13, 120.0, 110.0)
+    c3 = _mk_pivot(2, 18, 20, 17, 100.0, 90.0)          # 回到 c1 区间（down 分离）
+    segs = [SimpleNamespace(start=None, end=None) for _ in range(40)]
+    ts = decompose([c1, c2, c3], segs, ChanConfig(), "1m")
+    assert [(t.kind, t.direction, t.pivots) for t in ts] == \
+        [("trend", "up", [0, 1]), ("consolidation", "down", [2])]
+    assert ts[0].evidence["closed_by_turn"] is True
+    gate = assert_chain_gate(ts, [c1, c2, c3])
+    assert gate["violations"] == []
+    assert gate["membership"]["membership_conflicts"] == 0
+    turn = gate["turns"][0]
+    assert turn["turn_center"] == "P2" and turn["kept_by"] == "prev"
+    assert turn["prev_chain"]["len"] == 2 and turn["was_conflict"] is True
+
+
+def test_rturn_next_chain_after_turn_forms_own_trend():
+    """② 再加 sep(c3,c4)=down → [c3,c4] 独立 down 趋势，不共用 c2。"""
+    from chanstruct.trend import decompose
+    c1 = _mk_pivot(0, 10, 12, 9, 100.0, 90.0)
+    c2 = _mk_pivot(1, 14, 16, 13, 120.0, 110.0)
+    c3 = _mk_pivot(2, 18, 20, 17, 100.0, 90.0)
+    c4 = _mk_pivot(3, 22, 24, 21, 80.0, 70.0)
+    segs = [SimpleNamespace(start=None, end=None) for _ in range(40)]
+    ts = decompose([c1, c2, c3, c4], segs, ChanConfig(), "1m")
+    assert [(t.kind, t.direction, t.pivots) for t in ts] == \
+        [("trend", "up", [0, 1]), ("trend", "down", [2, 3])]
+    flat = [p for t in ts for p in t.pivots]
+    assert len(flat) == len(set(flat)) == 4          # 成员互斥
+
+
+def test_rturn_overlap_splits_chains():
+    """③ up / overlap / down → 两条不相交链，中间重叠对不成链。"""
+    from chanstruct.trend import decompose
+    c1 = _mk_pivot(0, 10, 12, 9, 100.0, 90.0)
+    c2 = _mk_pivot(1, 14, 16, 13, 120.0, 110.0)
+    c3 = _mk_pivot(2, 18, 20, 17, 115.0, 105.0)         # 与 c2 重叠
+    c4 = _mk_pivot(3, 22, 24, 21, 80.0, 70.0)
+    segs = [SimpleNamespace(start=None, end=None) for _ in range(40)]
+    ts = decompose([c1, c2, c3, c4], segs, ChanConfig(), "1m")
+    assert [(t.kind, t.direction, t.pivots) for t in ts] == \
+        [("trend", "up", [0, 1]), ("trend", "down", [2, 3])]
+
+
+def test_rturn_duplicate_membership_breaks_g9():
+    """④ 人为把 c2 塞进两条链 → G9 FAIL（成员互斥）。"""
+    from chanstruct.trend import chain_membership, chain_gate_violations
+    from chanstruct.types import Trend
+    c1 = _mk_pivot(0, 10, 12, 9, 100.0, 90.0)
+    c2 = _mk_pivot(1, 14, 16, 13, 120.0, 110.0)
+    c3 = _mk_pivot(2, 18, 20, 17, 100.0, 90.0)
+    t1 = Trend(idx=0, kind="trend", direction="up", level="L3", pivots=[0, 1])
+    t2 = Trend(idx=1, kind="trend", direction="down", level="L3", pivots=[1, 2])
+    mem = chain_membership([t1, t2], [c1, c2, c3])
+    v = chain_gate_violations([t1, t2], [c1, c2, c3], mem)
+    assert mem["membership_conflicts"] == 1
+    assert any(x["reason"] == "同一中枢属于多条链" for x in v)
+    with pytest.raises(StructureGateError):
+        from chanstruct.trend import assert_chain_gate
+        assert_chain_gate([t1, t2], [c1, c2, c3])
+
+
+def test_rturn_engine_chain_gate():
+    """真实样本：G9=0、成员互斥、19 条链、P28 为转折末中枢且 closed_by_turn。"""
+    eng = _eng()
+    snap = eng.snapshot()
+    assert snap.chain_membership_violations == []
+    assert snap.chain_membership["membership_conflicts"] == 0
+    assert snap.chain_membership["missing"] == []
+    assert len(snap.trends) == 19
+    assert sum(1 for t in snap.trends if t["kind"] == "trend") == 10
+    assert sum(1 for t in snap.trends if t["kind"] == "consolidation") == 9
+    turns = {t["turn_center"]: t for t in snap.chain_turns}
+    assert "P28" in turns
+    assert turns["P28"]["prev_chain"]["dir"] == "up" and turns["P28"]["prev_chain"]["len"] == 2
+    assert turns["P28"]["next_chain_kind"] == "consolidation"
+    assert turns["P28"]["kept_by"] == "prev"
+    for t in snap.trends:
+        assert len(t["pivots"]) == len(set(t["pivots"]))

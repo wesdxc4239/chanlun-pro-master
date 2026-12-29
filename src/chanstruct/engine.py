@@ -27,7 +27,8 @@ from .rungs import RungBuilder
 from .segment import SegmentBuilder
 from .signals import SignalBuilder
 from .snapshot import StructureSnapshot
-from .trend import decompose, trend_chain_violations, trend_pair_diagnostics
+from .trend import (assert_chain_gate, chain_cross_rung, chain_head_reversals, decompose,
+                    trend_chain_violations, trend_pair_diagnostics)
 from .types import Bar, Signal
 
 
@@ -238,6 +239,14 @@ class ChanEngine:
         # R-TREND：趋势链断言（同级/相邻/分离/同向），诊断与 reject 统计只读
         self.trend_chain_violations = trend_chain_violations(self.trends, self.pivots.pivots)
         self.trend_diagnostics = trend_pair_diagnostics(self.pivots.pivots)
+        # R-TURN：链归属（前链优先）+ G9 阻断 + 跨 rung 诊断
+        gate = assert_chain_gate(self.trends, self.pivots.pivots)
+        self.chain_membership = gate["membership"]
+        self.chain_turns = gate["turns"]
+        self.chain_membership_violations = gate["violations"]
+        self.chain_cross_rung = chain_cross_rung(self.trends, self.pivots.pivots,
+                                                 self.rungs.rungs)
+        self.chain_head_reversals = chain_head_reversals(self.pivots.pivots, self.trends)
         det = DivergenceDetector(self.cfg, self.cfg.level)
         self.divergences = [d for d in (
             det.detect(s.idx, segs, self.pivots.pivots, self.macd, self.bars)
@@ -266,6 +275,11 @@ class ChanEngine:
             ref_owned_count=self.ref_owned_count,
             trend_chain_violations=list(self.trend_chain_violations),
             trend_reject_stats=dict(self.trend_diagnostics["trend_reject_stats"]),
+            chain_turns=list(self.chain_turns),
+            chain_membership=dict(self.chain_membership),
+            chain_membership_violations=list(self.chain_membership_violations),
+            chain_cross_rung=list(self.chain_cross_rung),
+            chain_head_reversals=list(self.chain_head_reversals),
             trends_by_level={lv: [t.to_dict() for t in self.trends if t.level == lv]
                              for lv in ("L3", "L4")},
             signature_groups=list(self.signature_groups),

@@ -19,6 +19,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .config import ChanConfig
+from .gates import StructureGateError
 from .types import Pivot, Segment, Trend
 
 TREND_RULE = ("同级 + 相邻 + 区间分离且分离方向一致 → 成链；链长>=2 趋势，"
@@ -104,6 +105,11 @@ def _chain(ordered: Sequence[Pivot],
     return out
 
 
+def _incoming_seps(ordered: Sequence[Pivot]) -> List[Optional[str]]:
+    """每个中枢相对前一个同级中枢的分离方向（链首的方向标签用）。"""
+    return [None] + [_sep(a, b) for a, b in zip(ordered, ordered[1:])]
+
+
 def decompose(pivots: Sequence[Pivot], segments: Sequence[Segment],
               cfg: ChanConfig, level: str = "1m") -> List[Trend]:
     if not pivots:
@@ -113,14 +119,20 @@ def decompose(pivots: Sequence[Pivot], segments: Sequence[Segment],
     for lv in ("L3", "L4"):                      # 级别隔离：不混级成链
         rows = sorted((p for p in pivots if p.level == lv),
                       key=lambda p: (p.seg_start, p.seg_end, p.idx))
+        inc = _incoming_seps(rows)
+        start_of = {p.idx: i for i, p in enumerate(rows)}
         for group in _chain(rows, pivots):
             members = [p for p, _ in group]
             seps = [s for _, s in group if s]
-            direction = seps[0] if seps else members[0].direction
+            first_i = start_of[members[0].idx]
+            direction = seps[0] if seps else (inc[first_i] or members[0].direction)
             first, last = members[0], members[-1]
             start = segments[first.seg_start].start if first.seg_start < len(segments) else None
             end = segments[last.seg_end].end if last.seg_end < len(segments) else None
             kind = "trend" if len(members) >= cfg.trend_min_pivots else "consolidation"
+            nxt_rows = [p for p in rows if p.seg_start > members[-1].seg_end]
+            nxt = min(nxt_rows, key=lambda p: p.seg_start) if nxt_rows else None
+            closed_by_turn = bool(nxt is not None and _sep(members[-1], nxt) not in (None, direction))
             trends.append(Trend(
                 idx=gi,
                 kind=kind,
@@ -142,6 +154,7 @@ def decompose(pivots: Sequence[Pivot], segments: Sequence[Segment],
                     # 诊断：旧 enter 方向门控会不会拒掉这条链（不得作门）
                     "strict_a_match": first.direction == direction,
                     "b_depart_match": last.direction == direction,
+                    "closed_by_turn": closed_by_turn,
                     "config_hash": cfg.hash,
                 },
             ))
@@ -184,3 +197,136 @@ def trend_chain_violations(trends: Sequence[Trend],
                 out.append({"rule": "T-CHAIN", "trend": t.idx, "reason": "分离方向与趋势不一致",
                             "a": a.idx + 1, "b": b.idx + 1, "sep": sep})
     return out
+
+
+# ---------------------------------------------------------------- R-TURN（2026-12-29）
+def chain_membership(trends: Sequence[Trend],
+                     pivots: Sequence[Pivot]) -> Dict[str, Any]:
+    """每中枢的链归属：chain_id / role(first/mid/last/only)，并统计冲突。"""
+    rows: Dict[int, Dict[str, Any]] = {}
+    conflict: List[Dict[str, Any]] = []
+    for t in trends:
+        n = len(t.pivots)
+        for k, pid in enumerate(t.pivots):
+            role = "only" if n == 1 else ("first" if k == 0 else
+                                          ("last" if k == n - 1 else "mid"))
+            if pid in rows:
+                conflict.append({"pivot": pid + 1, "chains": [rows[pid]["chain_id"], t.idx]})
+                continue
+            rows[pid] = {"chain_id": t.idx, "role": role, "level": t.level,
+                         "kind": t.kind, "direction": t.direction, "len": n}
+    missing = [p.idx + 1 for p in pivots if p.idx not in rows]
+    return {"membership": {f"P{k + 1}": v for k, v in sorted(rows.items())},
+            "conflicts": conflict, "membership_conflicts": len(conflict),
+            "missing": missing}
+
+
+def _turns_scan(pivots: Sequence[Pivot], trends: Sequence[Trend]):
+    """三元组扫描：前一对与后一对都非 overlap 且方向相反 → 中间中枢是转折候选。"""
+    mem = chain_membership(trends, pivots)["membership"]
+    by_chain = {t.idx: t for t in trends}
+
+    def _chain_of(pid: int) -> Dict[str, Any]:
+        m = mem.get(f"P{pid + 1}")
+        c = by_chain.get(m["chain_id"]) if m else None
+        if c is None:
+            return {"id": None, "dir": None, "len": 0, "kind": None}
+        return {"id": c.idx, "dir": c.direction, "len": len(c.pivots), "kind": c.kind}
+
+    turns: List[Dict[str, Any]] = []
+    heads: List[Dict[str, Any]] = []
+    for lv in ("L3", "L4"):
+        rows = sorted((p for p in pivots if p.level == lv),
+                      key=lambda p: (p.seg_start, p.seg_end, p.idx))
+        for a, b, c in zip(rows, rows[1:], rows[2:]):
+            s1, s2 = _sep(a, b), _sep(b, c)
+            if s1 is None or s2 is None or s1 == s2:
+                continue
+            prev, nxt = _chain_of(b.idx), _chain_of(c.idx)
+            row = {
+                "turn_center": f"P{b.idx + 1}",
+                "level": lv,
+                "turn_span": [b.seg_start + 1, b.seg_end + 1],
+                "prev_sep": s1, "next_sep": s2,
+                "prev_chain": prev, "next_chain": nxt,
+                "kept_by": "prev",
+                "loser_becomes": "new_chain_head",
+                "next_chain_kind": nxt["kind"],
+                "was_conflict": True,
+            }
+            m = mem.get(f"P{b.idx + 1}") or {}
+            if prev["len"] >= 2 and m.get("role") == "last":
+                turns.append(row)          # R-TURN 转折中枢：归先成的链（末中枢）
+            else:
+                row["note"] = "链首反向（非转折中枢，归后链）"
+                heads.append(row)          # 链首反向：只作诊断
+    return turns, heads
+
+
+def chain_turns(pivots: Sequence[Pivot], trends: Sequence[Trend]) -> List[Dict[str, Any]]:
+    """R-TURN 转折点：三元组反向 **且** 该中枢是长度≥2 链的末中枢。"""
+    return _turns_scan(pivots, trends)[0]
+
+
+def chain_head_reversals(pivots: Sequence[Pivot],
+                         trends: Sequence[Trend]) -> List[Dict[str, Any]]:
+    """诊断：三元组反向但该中枢是链首（不属先成链，归后链）。"""
+    return _turns_scan(pivots, trends)[1]
+
+
+def chain_cross_rung(trends: Sequence[Trend], pivots: Sequence[Pivot],
+                     rungs: Sequence[Any]) -> List[Dict[str, Any]]:
+    """诊断（只报不断）：L3 链跨 rung 时列出 chain_id / rungs / dir vs rung.dir。"""
+    by_id = {p.idx: p for p in pivots}
+    out: List[Dict[str, Any]] = []
+    for t in trends:
+        if t.level != "L3" or len(t.pivots) < 2:
+            continue
+        ms = [by_id[i] for i in t.pivots if i in by_id]
+        hit = []
+        for p in ms:
+            for r in rungs:
+                if r.seg_start <= p.seg_start <= r.seg_end and r.idx not in [x[0] for x in hit]:
+                    hit.append((r.idx, r.direction))
+        if len(hit) > 1:
+            out.append({"chain_id": t.idx, "dir": t.direction, "len": len(ms),
+                        "rungs": [x[0] for x in hit],
+                        "rung_dirs": [x[1] for x in hit],
+                        "dir_mismatch": [x[0] for x in hit if x[1] != t.direction]})
+    return out
+
+
+def chain_gate_violations(trends: Sequence[Trend], pivots: Sequence[Pivot],
+                          membership: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """G9：链成员互斥；每个中枢恰属 1 条链；链内按时间连续且分离方向一致。"""
+    out: List[Dict[str, Any]] = []
+    for c in membership["conflicts"]:
+        out.append({"rule": "G9", "reason": "同一中枢属于多条链", **c})
+    for pid in membership["missing"]:
+        out.append({"rule": "G9", "reason": "中枢不属于任何链", "pivot": pid})
+    for t in trends:
+        if t.level not in ("L3", "L4"):
+            out.append({"rule": "G9", "trend": t.idx, "reason": "级别未隔离"})
+        ms = [p for p in pivots if p.idx in t.pivots]
+        ms.sort(key=lambda p: p.seg_start)
+        if [p.idx for p in ms] != list(t.pivots):
+            out.append({"rule": "G9", "trend": t.idx, "reason": "链内未按时间排序"})
+        for a, b in zip(ms, ms[1:]):
+            if a.level != b.level or a.level != t.level:
+                out.append({"rule": "G9", "trend": t.idx, "reason": "混级成链"})
+            if b.seg_start <= a.seg_end:
+                out.append({"rule": "G9", "trend": t.idx, "reason": "链内不相邻"})
+            sep = _sep(a, b)
+            if sep is None or sep != t.direction:
+                out.append({"rule": "G9", "trend": t.idx, "reason": "分离方向不一致"})
+    return out
+
+
+def assert_chain_gate(trends: Sequence[Trend], pivots: Sequence[Pivot]) -> Dict[str, Any]:
+    """G9 阻断式：返回 {membership, turns, violations, cross_rung}。"""
+    mem = chain_membership(trends, pivots)
+    v = chain_gate_violations(trends, pivots, mem)
+    if v:
+        raise StructureGateError("G9_CHAIN", f"链归属违规 {len(v)} 条", {"first": v[0]})
+    return {"membership": mem, "turns": chain_turns(pivots, trends),
+            "violations": v, "cross_rung": []}

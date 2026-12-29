@@ -35,6 +35,11 @@ class StructureSnapshot:
     trend_chain_violations: List[Dict[str, Any]] = field(default_factory=list)
     trend_reject_stats: Dict[str, int] = field(default_factory=dict)
     trends_by_level: Dict[str, List[Dict[str, Any]]] = field(default_factory=dict)
+    chain_turns: List[Dict[str, Any]] = field(default_factory=list)
+    chain_membership: Dict[str, Any] = field(default_factory=dict)
+    chain_membership_violations: List[Dict[str, Any]] = field(default_factory=list)
+    chain_cross_rung: List[Dict[str, Any]] = field(default_factory=list)
+    chain_head_reversals: List[Dict[str, Any]] = field(default_factory=list)
     signature_groups: List[Dict[str, Any]] = field(default_factory=list)
     dedupe_events: List[Dict[str, Any]] = field(default_factory=list)
     trends: List[Dict[str, Any]] = field(default_factory=list)
@@ -65,6 +70,11 @@ class StructureSnapshot:
             "trend_chain_violations": self.trend_chain_violations,
             "trend_reject_stats": self.trend_reject_stats,
             "trends_by_level": self.trends_by_level,
+            "chain_turns": self.chain_turns,
+            "chain_membership": self.chain_membership,
+            "chain_membership_violations": self.chain_membership_violations,
+            "chain_cross_rung": self.chain_cross_rung,
+            "chain_head_reversals": self.chain_head_reversals,
             "signature_groups": self.signature_groups,
             "dedupe_events": self.dedupe_events,
             "trends": self.trends,

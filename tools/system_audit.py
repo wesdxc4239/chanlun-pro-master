@@ -483,6 +483,17 @@ check("CHK-071", not cover_bad and len(covered_rungs) == 12,
 g8 = snap.ref_owned_violations
 tc = snap.trend_chain_violations
 tl = snap.trends_by_level
+g9 = snap.chain_membership_violations
+mem = snap.chain_membership
+check("CHK-076", len(g9) == 0 and mem["membership_conflicts"] == 0 and not mem["missing"]
+      and len(snap.trends) == 19
+      and len(snap.chain_turns) >= 1
+      and all(t["kept_by"] == "prev" for t in snap.chain_turns),
+      "G9（R-TURN）：链成员互斥、每中枢恰属 1 链、转折中枢归前链",
+      f"chain_violations={len(g9)} conflicts={mem['membership_conflicts']} "
+      f"missing={mem['missing']} chains={len(snap.trends)} "
+      f"turns={[t['turn_center'] for t in snap.chain_turns]}",
+      "REBASELINE PR1.5-1B-9-20261229：前链优先（左→右贪心），取消长链优先")
 check("CHK-075", len(tc) == 0 and set(tl) == {"L3", "L4"}
       and sum(1 for t in snap.trends if t["kind"] == "trend") == 10
       and sum(1 for t in snap.trends if t["kind"] == "consolidation") == 9
