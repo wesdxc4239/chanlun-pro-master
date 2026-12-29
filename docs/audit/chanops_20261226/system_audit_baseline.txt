@@ -32,11 +32,12 @@
 [PASS] CHK-081  G20 一枢一点 + 锚点级别端点（L3 线段 / L4 rung） | g20=0 dup=0 anchor_not_level_end=0 third=19 pivots_with_seal=24 | REBASELINE PR2-S1R2：去重键改 pivot_id；L4 三类点混用线段端点即 anchor_not_level_end
 [PASS] CHK-082  G21 方向：上行趋势顶背驰只出 S1、下行底背驰只出 B1 | g21=0 buy_on_up=0 sell_on_down=0 | REBASELINE PR2-S1R2：禁止反号；funnel 计数必须为 0
 [PASS] CHK-083  G22 PAN tier=4：无一类点衍生、emits_signal 仍 false、漏斗与 div_rejects 双向对账 | g22=0 pan_rows=0 accepted_pan=0 pan_types=9 by_reason={'still_in_center': 6, 'not_in_chain': 3} dup=0 | REBASELINE PR2-A4B2：PAN 只入 tier=4 watch；原因码族 no_center/still_in_center/no_new_extreme/not_in_chain/force_fail_gate/macd_undefined/no_departure_window
+[PASS] CHK-084  PAN K2 分支状态字段存在（pan_branch_status / pan_branch_verified） | status=UNVERIFIED verified=False | A4b-②B：K2 分支标 UNVERIFIED，首条真实 K2 走通后再翻 true
 [PASS] CHK-046  每条 TREND 背驰的 c 必须取 B 的引用位（depart_seg / last_absorbed） | on_ref_slot=1/1 | REBASELINE PR2-A-20261229：A6 候选序 depart_seg→last_absorbed；禁止 _same_dir_ref/跨段拼/用 a 代 b
 [PASS] CHK-047  按口径 D4（ZD/ZG 分离）至少形成 1 条多中枢趋势 | ZD/ZG sep={'down': 12, 'up': 14, 'overlap': 3} but trends: engine multi-center=0/total26, v9 relation={'expand_down': 11, 'expand_up': 14, 'overlap': 3, 'trend_down': 1} | engine trend._bands_overlap 与 v9 center_relation 都用 [DD,GG] 判分离；D4 要求 [ZD,ZG]；26 个中枢被压成 26 条单中枢盘整
 [PASS] CHK-050  信号对象含 state / invalidated_at / 失效价 | signal fields=['bar', 'born_at', 'class', 'confirmed_at', 'direction', 'emits_signal', 'expired_at', 'invalidated_at', 'kind', 'level', 'position_bar', 'price', 'seal_seg_owner', 'source', 'state', 'struct_verdict_bar', 'terminal_bar'] | Signal 只有 kind/price/bar/confidence/evidence；无状态机
 [FAIL] CHK-051  系统快照/API 提供 as_of/cursor 时点快照 | snapshot keys=['symbol', 'level', 'config_hash', 'bar_count', 'last_dt', 'merged', 'fractals', 'bis', 'segments', 'pivots', 'rungs', 'upper', 'cross_rung_violations', 'same_level_overlap_violations', 'l3_l4_overlap_violations', 'ref_owned_violations', 'ref_owned_count', 'trend_chain_violations', 'trend_reject_stats', 'trends_by_level', 'chain_turns', 'chain_membership', 'chain_membership_violations', 'chain_cross_rung', 'chain_head_reversals', 'signature_groups', 'dedupe_events', 'trends', 'divergences', 'divergence_report', 'signals', 'signals_report', 'gaps', 'bars'] | Engine 只有 rebuild 全量快照；无 stateAt(cursor)；回放只能外包，demo 自写 conclusionAt 导致泄漏未来
-[FAIL] CHK-052  load_state 使用 state['snapshot']（或增量事件）恢复，不重放全量 bars | state=22.5MB bars=16320 load=0.69s uses_state_snapshot=False | state_dict 同时存 bars+snapshot；load_state 逐根 update 重放，snapshot 字段只序列化不被消费
+[FAIL] CHK-052  load_state 使用 state['snapshot']（或增量事件）恢复，不重放全量 bars | state=22.5MB bars=16320 load=0.57s uses_state_snapshot=False | state_dict 同时存 bars+snapshot；load_state 逐根 update 重放，snapshot 字段只序列化不被消费
 [FAIL] CHK-053  生产链路调用 assert_level_contract（级别契约门） | call_sites=[] | v9 级别断言只在 tests/test_divergence_v9.py 中调用，引擎/构建路径从不执行
 [FAIL] CHK-054  不变量结果必须由实算得出 | level_chain 硬编码 'ok': True 次数=4 | build_level_chain 返回的 invariants 全部写死 ok=True；校验失败的 raise 与返回值无关
 [PASS] CHK-055  仓库内含 demo 构建脚本（build_demo.py） | found=['demo/build_demo.py'] | zip 交付只有 html+json；demo 由外部未入库脚本生成，无法审计/复跑/回归
@@ -62,5 +63,5 @@
 [PASS] CHK-074  R-REF：seal_seg_owner 字段扫描（3 个）逐个确认三类点；全账本三类点 24 | tp=24 seal_owners=[(33, 20), (4, 35), (22, 153)] | REBASELINE PR1.5-1B-7：P22 sell3@153 恢复（段属 P23）；P33/P4 同型确认
 [PASS] CHK-072  P-3：按 (round(zg,2), round(zd,2)) 分组后无重复签名 | signature_groups_duplicated=0 [] | REBASELINE PR1.5-1B-6：同签名（同 level 或跨 level）必须全部复核
 
-SUMMARY: 63 checks, PASS 46, FAIL 17
+SUMMARY: 64 checks, PASS 47, FAIL 17
 FAIL codes: CHK-002 CHK-003 CHK-004 CHK-006 CHK-034 CHK-041 CHK-042 CHK-043 CHK-044 CHK-051 CHK-052 CHK-053 CHK-054 CHK-056 CHK-057 CHK-060 CHK-062

@@ -470,7 +470,9 @@ def build_divergences(
                             "detail": ("b 属于 C 核心段" if kind == "PAN" else None)})
             continue
 
-        # A4b-②（2026-12-29）PAN 结构门 P-B1/P-B2/P-B3（不产生一类点，只入 tier=4 watch 账）
+        # A4b-②（2026-12-29，勘误版）PAN 结构门，顺序固定 P-B0 → P-B1 → P-B3 → P-B2 → P-B4
+        # 先确认进入段 a 存在（P-B3），再按 a/b 方向关系分 K1/K2（P-B2）；门编号不重排、原因码不变。
+        # 不产生一类点，只入 tier=4 watch 账。
         pan_gates: Dict[str, Any] = {}
         if kind == "PAN":
             def _px(u: Dict[str, Any]) -> Dict[str, float]:
@@ -512,10 +514,15 @@ def build_divergences(
                                 "a": a_seg, "a_side": a_side, "b_side": b_side,
                                 "detail": "a/b 不同链或同一条", "pan_gates": pan_gates})
                 continue
-            # P-B2：K1 range 新极值；K2 反向离开（a 与 b 从同一侧离开 C，不要求新极值）
+            # P-B2：K1 = range 新极值；K2 = 反向离开（b.dir != a.dir，不要求新极值）
+            # K2 分支未经真实样本验证 → 标 UNVERIFIED（保留分支，首条真实 K2 走通后再翻 true）
             k1 = (bp["hi"] > ap["hi"]) if up else (bp["lo"] < ap["lo"])
-            k2 = (a_side == b_side)
+            k2 = (segments[b_seg].direction != segments[a_seg].direction)
             pan_gates["P-B2"] = {"pass": bool(k1 or k2), "k1": bool(k1), "k2": bool(k2),
+                                 "k2_rule": "b.dir != a.dir",
+                                 "k2_status": "UNVERIFIED",
+                                 "b_dir": segments[b_seg].direction,
+                                 "a_dir": segments[a_seg].direction,
                                  "path": "K1" if k1 else ("K2" if k2 else None),
                                  "b_hi": round(bp["hi"], 2), "b_lo": round(bp["lo"], 2),
                                  "a_hi": round(ap["hi"], 2), "a_lo": round(ap["lo"], 2)}
@@ -735,6 +742,7 @@ def build_divergences(
                         "anchor_span": span_cur,
                         "rule": "a+C+b，b 弱于 a（盘整背驰）；P-B0..P-B4，tier=4 watch，不产生一类点"})
             rec.update({"tier": 4, "pan_gates": pan_gates, "valid_bars": 240,
+                        "pan_branch_status": "UNVERIFIED", "pan_branch_verified": False,
                         "center": {"C": B.idx + 1, "zg": round(B.zg, 2),
                                    "zd": round(B.zd, 2),
                                    "e1": e1, "s1": s1}})

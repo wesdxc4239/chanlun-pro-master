@@ -332,23 +332,35 @@ def test_pan_watch_tier4_four_fields():
     assert r["confirmed_at"] == 104
     assert r["born_at"] <= r["confirmed_at"] <= r["terminal_bar"]
     assert r["price"] == 112.0
+    assert r["pan_branch_status"] == "UNVERIFIED" and r["pan_branch_verified"] is False
 
 
-def test_pan_invalidate_strict_on_reenter():
-    """失效 = 回到 C[zd,zg] 内，严格比较：low==zg 不失效、low<zg 才失效。"""
+def test_pan_invalidate_requires_both_bounds():
+    """勘误版：失效需同一根 K 同时 low<zg 且 high>zd。
+    low==zg 不失效；high==zd 不失效；low<zg 且 high>zd 才失效（严格比较）。"""
     from chanstruct.signals2 import pan_watch
 
     seg = NS(direction="up", confirmed_at=104,
              start=NS(extreme_src=97, price=99.0), end=NS(extreme_src=100, price=112.0))
     piv = [NS(level="L3", seg_start=0, seg_end=6)]
-    bars = _bars_for(base=120.0)
+    bars = _bars_for(base=120.0)                    # 远离中枢（zg=110, zd=100）
+    # (a) low == zg：擦碰下沿，不算进入内部
     bars[120] = NS(open=110.5, high=111.0, low=110.0, close=110.6)
     r = pan_watch(_pan_div(up=True), piv, [seg], bars)
     assert r["state"] == "CONFIRMED" and r["invalidated_at"] is None
-    bars[120] = NS(open=110.5, high=111.0, low=109.99, close=110.2)
+    # (b) high == zd：擦碰上沿，也不算
+    bars[120] = NS(open=100.4, high=100.0, low=99.5, close=99.8)
     r2 = pan_watch(_pan_div(up=True), piv, [seg], bars)
-    assert r2["state"] == "INVALIDATED" and r2["invalidated_at"] == 120
-    assert r2["terminal_bar"] == 120
+    assert r2["state"] == "CONFIRMED" and r2["invalidated_at"] is None
+    # (c) 整根 K 落在中枢下方（跳空）：low<zg 但 high 未过 zd → 仍未「进入内部」
+    bars[120] = NS(open=99.0, high=99.0, low=98.5, close=98.8)
+    r3 = pan_watch(_pan_div(up=True), piv, [seg], bars)
+    assert r3["state"] == "CONFIRMED" and r3["invalidated_at"] is None
+    # (d) 同一根 K 同时越出上下沿 → INVALIDATED
+    bars[120] = NS(open=105.0, high=111.0, low=99.5, close=104.0)
+    r4 = pan_watch(_pan_div(up=True), piv, [seg], bars)
+    assert r4["state"] == "INVALIDATED" and r4["invalidated_at"] == 120
+    assert r4["terminal_bar"] == 120
 
 
 def test_pan_valid_bars_expiry():
@@ -400,6 +412,7 @@ def test_g22_rejects_pan_leak():
     base = {"kind": "pan_watch", "class": 4, "tier": 4, "bar": 100,
             "position_bar": 100, "born_at": 100, "struct_verdict_bar": 100,
             "confirmed_at": 104, "terminal_bar": 300, "emits_signal": False,
+            "pan_branch_status": "UNVERIFIED", "pan_branch_verified": False,
             "level": "L3", "source": {"confirmed_at": 104}}
     assert assert_pan_ledger([base], [{}], {"pan_types": 1, "accepted_pan": 1,
                                             "pan_by_reason": {}}, []) == []

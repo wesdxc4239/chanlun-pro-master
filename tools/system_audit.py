@@ -313,6 +313,11 @@ check("CHK-083", sfun["g22"] == 0 and sfun["pan_rows"] == sfun["accepted_pan"]
       f"dup={sfun['duplicate_pan']}",
       "REBASELINE PR2-A4B2：PAN 只入 tier=4 watch；原因码族 no_center/still_in_center/"
       "no_new_extreme/not_in_chain/force_fail_gate/macd_undefined/no_departure_window")
+check("CHK-084", sfun.get("pan_branch_status") in ("UNVERIFIED", "VERIFIED")
+      and isinstance(sfun.get("pan_branch_verified"), bool),
+      "PAN K2 分支状态字段存在（pan_branch_status / pan_branch_verified）",
+      f"status={sfun.get('pan_branch_status')} verified={sfun.get('pan_branch_verified')}",
+      "A4b-②B：K2 分支标 UNVERIFIED，首条真实 K2 走通后再翻 true")
 engine_trend_div = [d for d in snap.divergences if d["kind"] == "TREND"]
 leave_hit = sum(1 for d in engine_trend_div
                 if d.get("c_source") in ("depart_seg", "last_absorbed"))

@@ -660,7 +660,9 @@ function renderPan(){
         <td class="mono">${x.emit?'true':'false'}</td></tr>`).join('')+`</tbody></table>`
     : '<div class="note">PAN 账本空（预期 0）：本样本 9 条盘整链全部在结构门被拒，未放宽任何阈值。</div>';
   const reasons = Object.entries(P.by_reason).map(([k,v])=>`<b>${esc(k)}</b> ${v}`).join(' · ')||'—';
-  $('#panBox').innerHTML = `<div class="note">pan_types <b>${P.pan_types}</b> = accepted_pan <b>${P.accepted_pan}</b> + 拒 <b>${P.pan_types-P.accepted_pan}</b>（G22 违规 ${P.g22}）· 原因码：${reasons}</div>`+tbl;
+  $('#panBox').innerHTML = `<div class="note">K 分支：<b>${esc(P.branch_status||'UNVERIFIED')}</b>
+    · pan_branch_verified=<b>${P.branch_verified===true?'true':'false'}</b>（K2 未经真实样本验证）</div>`+
+    `<div class="note">pan_types <b>${P.pan_types}</b> = accepted_pan <b>${P.accepted_pan}</b> + 拒 <b>${P.pan_types-P.accepted_pan}</b>（G22 违规 ${P.g22}）· 原因码：${reasons}</div>`+tbl;
 }
 function renderSignals(){
   $('#sigTable').innerHTML=`<table><thead><tr><th>类</th><th>kind</th><th>级</th><th>向</th><th>价</th>

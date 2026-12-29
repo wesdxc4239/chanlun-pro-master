@@ -363,8 +363,9 @@ def pan_watch(div: Dict[str, Any], pivots: Sequence[Pivot],
     stop = min(last, confirmed + PAN_VALID_BARS, (nxt - 1) if nxt else last)
     invalid_at = None
     for j in range(int(confirmed) + 1, stop + 1):
-        # 回到中枢区间内：上行离开后 low 重新跌破 zg；下行离开后 high 重新升破 zd
-        if (bars[j].low < zg) if up else (bars[j].high > zd):
+        # 勘误版：同一根 K 的区间必须**同时**越出上下沿（low < zg 且 high > zd）才算进入中枢内部；
+        # 只擦碰 zd 或 zg 单侧边界不算失效（严格比较）。
+        if bars[j].low < zg and bars[j].high > zd:
             invalid_at = j
             break
     terminal = invalid_at if invalid_at is not None else stop
@@ -380,6 +381,8 @@ def pan_watch(div: Dict[str, Any], pivots: Sequence[Pivot],
         "bar": born,
         "emits_signal": False,
         "valid_bars": PAN_VALID_BARS,
+        "pan_branch_status": "UNVERIFIED",      # K2 分支未经真实样本验证
+        "pan_branch_verified": False,
         "macd_params": list(div.get("macd_params") or []),
         "center": {"C": center.get("C"), "zg": round(float(zg), 2),
                    "zd": round(float(zd), 2)},
@@ -427,6 +430,10 @@ def assert_pan_ledger(signals: Sequence[Dict[str, Any]],
             bad.append({"rule": "G22", "reason": "PAN 翻了 emits_signal", "bar": x.get("bar")})
         if x["struct_verdict_bar"] != x["bar"]:
             bad.append({"rule": "G22", "reason": "struct_verdict_bar≠锚点", "bar": x.get("bar")})
+        if x.get("pan_branch_status") not in ("UNVERIFIED", "VERIFIED"):
+            bad.append({"rule": "G22", "reason": "PAN 缺 K 分支状态", "bar": x.get("bar")})
+        if not isinstance(x.get("pan_branch_verified"), bool):
+            bad.append({"rule": "G22", "reason": "PAN 缺分支验证位", "bar": x.get("bar")})
     # 一类点不得来自 PAN
     for x in signals:
         if x.get("class") == 1 and (x.get("source") or {}).get("divergence", {}).get("kind") == "PAN":
@@ -649,6 +656,8 @@ def build_signals(cfg: ChanConfig, divergences: Sequence[Dict[str, Any]],
             "accepted_pan": _funnel.get("accepted_pan", 0),
             "pan_by_reason": dict(_funnel.get("pan_by_reason") or {}),
             "pan_rows": len(pan_dd["signals"]),
+            "pan_branch_status": "UNVERIFIED",
+            "pan_branch_verified": False,
             "duplicate_pan": len(pan_dd["duplicate_pan"]),
             "buy_born_on_up_trend": sum(
                 1 for x in signals

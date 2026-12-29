@@ -271,6 +271,8 @@ def main() -> None:
                  "state": x["state"], "emit": bool(x.get("emits_signal")),
                  "macd_params": x.get("macd_params"),
                  "diagnostic_only": x.get("diagnostic_only"),
+                 "pan_branch_status": x.get("pan_branch_status"),
+                 "pan_branch_verified": x.get("pan_branch_verified"),
                  "gap": x.get("gap"),
                  "src": x.get("source"), "seal_owner": x.get("seal_seg_owner")}
                 for x in signals]
@@ -421,6 +423,8 @@ def main() -> None:
         "divergences": div_rows,
         "signals": sig_rows,
         "pan": {"rows": pan_rows, "by_reason": pan_by_reason,
+                "branch_status": funnel.get("pan_branch_status"),
+                "branch_verified": funnel.get("pan_branch_verified"),
                 "pan_types": funnel.get("pan_types", 0),
                 "accepted_pan": funnel.get("accepted_pan", 0),
                 "g22": funnel.get("g22", 0)},
