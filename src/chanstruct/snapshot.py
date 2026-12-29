@@ -46,6 +46,7 @@ class StructureSnapshot:
     divergences: List[Dict[str, Any]] = field(default_factory=list)
     divergence_report: Dict[str, Any] = field(default_factory=dict)
     signals: List[Dict[str, Any]] = field(default_factory=list)
+    signals_report: Dict[str, Any] = field(default_factory=dict)
     gaps: List[Dict[str, Any]] = field(default_factory=list)
     bars: List[Dict[str, Any]] = field(default_factory=list)
 
@@ -82,6 +83,7 @@ class StructureSnapshot:
             "divergences": self.divergences,
             "divergence_report": self.divergence_report,
             "signals": self.signals,
+            "signals_report": self.signals_report,
             "gaps": self.gaps,
             "bars": self.bars,
         }

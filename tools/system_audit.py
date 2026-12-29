@@ -279,9 +279,9 @@ check("CHK-044", not dup, "背驰点与三类点不得锚定同一回抽段",
 sig_kinds = collections.Counter(s['kind'] for s in snap.signals)
 tp_n = len(piv_tp)
 check("CHK-045", sig_kinds.get("buy3", 0) + sig_kinds.get("sell3", 0) == tp_n,
-      "SignalBuilder 应输出 25 个三类点信号（buy3+sell3）",
+      "每个三类点恰出 1 条信号（buy3+sell3 == 三类点数）",
       f"buy3+sell3={sig_kinds.get('buy3',0)+sig_kinds.get('sell3',0)} of {tp_n} third points; signals={dict(sig_kinds)}",
-      "engine._on_segment 只在本次 changed 里找 state=='newborn'；延迟 _link_previous 把 prev 改 newborn 时 changed 只含新中枢，prev 永不发信号")
+      "REBASELINE PR2-SIG-20261229：signals[] 改由 signals2 按新账本重建（每三类点 1 条），旧 51 条流式信号归档 deprecated")
 engine_trend_div = [d for d in snap.divergences if d["kind"] == "TREND"]
 leave_hit = sum(1 for d in engine_trend_div
                 if d.get("c_source") in ("depart_seg", "last_absorbed"))

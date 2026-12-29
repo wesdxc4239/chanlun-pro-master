@@ -27,6 +27,7 @@ from .pivot import PivotBuilder
 from .rungs import RungBuilder
 from .segment import SegmentBuilder
 from .signals import SignalBuilder
+from .signals2 import build_signals
 from .snapshot import StructureSnapshot
 from .trend import (assert_chain_gate, chain_cross_rung, chain_head_reversals, decompose,
                     trend_chain_violations, trend_pair_diagnostics)
@@ -259,6 +260,9 @@ class ChanEngine:
             raise StructureGateError("G11_DIV", "背驰容量门违规",
                                      {"first": (div_rep["capacity_violations"] or [
                                          {"rule": "G11", "reason": "legacy 进入账本"}])[0]})
+        # PR2 信号层：按新背驰账本 + 三类点重建 signals（旧流式 51 条归档 deprecated）。
+        self.signals_report = build_signals(self.cfg, div_rep["divergences"],
+                                            self.pivots.pivots, segs, self.bars)
         # 高一级走势段：与 level_chain 共用唯一 Builder，不在报告脚本里另行拼装。
         upper = build_upper(self.rungs.rungs)
         gaps_out = [g.to_dict() for g in self.gap_report().gaps]
@@ -296,7 +300,9 @@ class ChanEngine:
             divergences=list(self.divergence_report["divergences"]),
             divergence_report={k: v for k, v in self.divergence_report.items()
                                if k != "divergences"},
-            signals=[s.to_dict() for s in self.signals.signals],
+            signals=list(self.signals_report["signals"]),
+            signals_report={k: v for k, v in self.signals_report.items()
+                            if k != "signals"},
             gaps=gaps_out,
             bars=[b.to_dict() for b in self.bars],
         )
