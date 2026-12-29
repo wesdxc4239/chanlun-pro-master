@@ -246,7 +246,8 @@ def test_g19_split_two_assertions(snap):
         assert_four_fields([dict(s, confirmed_at=s["confirmed_at"] + 1)])
 
 
-# ---------------------------------------------------------------- 10. 页面 JS 对拍def test_page_js_matches_python(snap):
+# ---------------------------------------------------------------- 10. 页面 JS 对拍
+def test_page_js_matches_python(snap):
     """页面 `sigStateAt`（独立 JS 实现）与 Python 逐游标对拍，防止前端短路。"""
     if shutil.which("node") is None:
         pytest.skip("node 不可用")
@@ -279,3 +280,135 @@ def test_g19_split_two_assertions(snap):
     assert got[cursors.index(8911)][i] == "CONFIRMED"
     assert got[cursors.index(8930)][i] == "CONFIRMED"
     assert got[cursors.index(8931)][i] == "INVALIDATED"
+
+
+# ================================================================ A4b-②：PAN tier=4
+def _pan_div(up=True, born=100, confirmed=104, zg=110.0, zd=100.0):
+    """合成一条已被判定的 PAN 背驰记录（结构门全过）。"""
+    return {
+        "kind": "PAN", "role": "watch", "tier": 4, "level": "L3",
+        "state": "CONFIRMED", "direction": "up" if up else "down",
+        "chain": 99, "b": 7, "a": 6, "b_seg": 0, "b_window": [born - 3, born],
+        "b_bars": [born - 3, born], "pivots": [1], "pivot_ids": [0],
+        "cur_metrics": {"hi": 112.0 if up else 98.0, "lo": 99.0, "amp": 13.0},
+        "ref_metrics": {"hi": 111.0, "lo": 100.0, "amp": 11.0},
+        "macd_params": (12, 26, 9), "valid_bars": 240, "emits_signal": False,
+        "center": {"C": 1, "zg": zg, "zd": zd, "e1": born - 5, "s1": born - 20},
+        "position_bar": born, "force": {"ratios": {"r_amp": 0.5, "r_slope": 0.4,
+                                                   "r_area": 0.3, "r_dif": 0.6,
+                                                   "r_dea": 0.5}},
+    }
+
+
+def _bars_for(n=400, base=100.0, spike=None):
+    out = []
+    for i in range(n):
+        px = base if spike is None or i != spike else 112.0
+        out.append(NS(open=px, high=px + 0.5, low=px - 0.5, close=px))
+    return out
+
+
+def test_pan_never_first_class():
+    """PAN 永不产生一类点：first_class 对 PAN 记录返回 None。"""
+    from chanstruct.signals2 import first_class
+
+    seg = NS(direction="up", confirmed_at=104,
+             start=NS(extreme_src=97, price=99.0), end=NS(extreme_src=100, price=112.0))
+    assert first_class(_pan_div(up=True), [seg], _bars_for()) is None
+
+
+def test_pan_watch_tier4_four_fields():
+    """PAN 入账：tier=4 / role=watch / emits_signal=False，四字段恒等。"""
+    from chanstruct.signals2 import pan_watch
+
+    seg = NS(direction="up", confirmed_at=104,
+             start=NS(extreme_src=97, price=99.0), end=NS(extreme_src=100, price=112.0))
+    piv = [NS(level="L3", seg_start=0, seg_end=6)]
+    r = pan_watch(_pan_div(up=True), piv, [seg], _bars_for())
+    assert r is not None
+    assert r["tier"] == 4 and r["role"] == "watch" and r["class"] == 4
+    assert r["kind"] == "pan_watch" and r["emits_signal"] is False
+    assert r["position_bar"] == r["born_at"] == r["struct_verdict_bar"] == 100
+    assert r["confirmed_at"] == 104
+    assert r["born_at"] <= r["confirmed_at"] <= r["terminal_bar"]
+    assert r["price"] == 112.0
+
+
+def test_pan_invalidate_strict_on_reenter():
+    """失效 = 回到 C[zd,zg] 内，严格比较：low==zg 不失效、low<zg 才失效。"""
+    from chanstruct.signals2 import pan_watch
+
+    seg = NS(direction="up", confirmed_at=104,
+             start=NS(extreme_src=97, price=99.0), end=NS(extreme_src=100, price=112.0))
+    piv = [NS(level="L3", seg_start=0, seg_end=6)]
+    bars = _bars_for(base=120.0)
+    bars[120] = NS(open=110.5, high=111.0, low=110.0, close=110.6)
+    r = pan_watch(_pan_div(up=True), piv, [seg], bars)
+    assert r["state"] == "CONFIRMED" and r["invalidated_at"] is None
+    bars[120] = NS(open=110.5, high=111.0, low=109.99, close=110.2)
+    r2 = pan_watch(_pan_div(up=True), piv, [seg], bars)
+    assert r2["state"] == "INVALIDATED" and r2["invalidated_at"] == 120
+    assert r2["terminal_bar"] == 120
+
+
+def test_pan_valid_bars_expiry():
+    """valid_bars=240 或下一同级中枢：窗口到点未回中枢 → CONFIRMED 且 terminal=窗末。"""
+    from chanstruct.signals2 import pan_watch
+
+    seg = NS(direction="up", confirmed_at=104,
+             start=NS(extreme_src=97, price=99.0), end=NS(extreme_src=100, price=112.0))
+    bars = _bars_for(800, base=120.0)
+    piv = [NS(level="L3", seg_start=0, seg_end=6)]
+    r = pan_watch(_pan_div(up=True), piv, [seg], bars)
+    assert r["terminal_bar"] == 104 + 240
+    seg2 = NS(direction="up", confirmed_at=104,
+              start=NS(extreme_src=195, price=120.0), end=NS(extreme_src=200, price=121.0))
+    piv2 = [NS(level="L3", seg_start=0, seg_end=0), NS(level="L3", seg_start=1, seg_end=1)]
+    r2 = pan_watch(_pan_div(up=True), piv2, [seg, seg2], bars)
+    assert r2["terminal_bar"] == 195 - 1
+
+
+def test_pan_dedupe_key_and_g22(snap):
+    """去重键 (level,PAN,b锚点)；G22 对全样本双向对账（PAN=0 的情形）。"""
+    from chanstruct.signals2 import assert_pan_ledger, dedupe_pan, pan_watch
+
+    bars = _bars_for()
+    seg = NS(direction="up", confirmed_at=104,
+             start=NS(extreme_src=97, price=99.0), end=NS(extreme_src=100, price=112.0))
+    piv = [NS(level="L3", seg_start=0, seg_end=6)]
+    a = pan_watch(_pan_div(up=True), piv, [seg], bars)
+    b = pan_watch(_pan_div(up=True), piv, [seg], bars)
+    dd = dedupe_pan([a, b])
+    assert len(dd["signals"]) == 1 and len(dd["duplicate_pan"]) == 1
+
+    rep = snap.divergence_report
+    assert snap.signals_report["counts"]["c4"] == 0
+    assert rep["funnel"]["accepted_pan"] == 0
+    pan_rej = [r for r in rep["rejects"]
+               if (r.get("kind") or (r.get("c_anchor") or {}).get("kind")) == "PAN"]
+    assert len(pan_rej) == rep["funnel"]["pan_types"]
+    assert set(r["reason"] for r in pan_rej) <= {
+        "no_center", "still_in_center", "no_new_extreme", "not_in_chain",
+        "force_fail_gate", "macd_undefined", "no_departure_window"}
+    assert assert_pan_ledger(snap.signals, [], rep["funnel"], rep["rejects"]) == []
+
+
+def test_g22_rejects_pan_leak():
+    """G22 反例：tier=4 若带 class=1 / emits_signal=True / 一类点源为 PAN → 抛错。"""
+    from chanstruct.signals2 import assert_pan_ledger
+
+    base = {"kind": "pan_watch", "class": 4, "tier": 4, "bar": 100,
+            "position_bar": 100, "born_at": 100, "struct_verdict_bar": 100,
+            "confirmed_at": 104, "terminal_bar": 300, "emits_signal": False,
+            "level": "L3", "source": {"confirmed_at": 104}}
+    assert assert_pan_ledger([base], [{}], {"pan_types": 1, "accepted_pan": 1,
+                                            "pan_by_reason": {}}, []) == []
+    with pytest.raises(ValueError):
+        assert_pan_ledger([dict(base, **{"class": 1})], [{}], {}, [])
+    with pytest.raises(ValueError):
+        assert_pan_ledger([dict(base, emits_signal=True)], [{}], {}, [])
+    leak = dict(base, **{"class": 1, "kind": "buy1",
+                         "source": {"confirmed_at": 104,
+                                    "divergence": {"kind": "PAN"}}})
+    with pytest.raises(ValueError):
+        assert_pan_ledger([leak], [{}], {}, [])

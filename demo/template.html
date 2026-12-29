@@ -147,11 +147,14 @@
   <h2>六、背驰账本 <em>A3 + A4a + A6-R3：五门全过才入账；emits_signal=false</em></h2>
   <div id="divBox"></div>
 
-  <h2>七、信号账本 <em>一类 1（S1 顶背驰→一卖，INVALIDATED @8931）/ 二类 0（父失效 + ATR 门已删）/ 三类 19（L3 17 + L4 2）；状态按 stateAt 判定</em></h2>
+  <h2>七、信号账本 <em>一类 1（S1 顶背驰→一卖，INVALIDATED @8931）/ 二类 0（父失效 + ATR 门已删）/ 三类 19（L3 17 + L4 2）/ PAN tier=4 watch 0；状态按 stateAt 判定</em></h2>
   <div id="sigEvidence"></div>
   <div class="scroll" id="sigTable"></div>
   <h2 style="margin-top:12px">七之二、信号剔除台账 <em>signal_rejects：L4 回抽重入中枢（pullback_reentered）不进账本</em></h2>
   <div class="scroll" id="rejectTable"></div>
+
+  <h2 style="margin-top:12px">七之三、PAN（盘整背驰）tier=4 watch <em>A4b-②：P-B0..P-B4 全过才入账；永不产生一类点、emits_signal=false；优先级 TREND &gt; SECOND &gt; THIRD &gt; PAN 只登记不接线</em></h2>
+  <div id="panBox"></div>
 
   <h2>八、自查 <em>页面渲染数字必须与 JSON 一致；stateAt 三个游标与构建期快照逐字段比对</em></h2>
   <div id="selfCheck"></div>
@@ -644,6 +647,21 @@ function renderRejects(){
       <td class="mono">${r.gap==null?'—':fmt(r.gap)}</td>
       <td><span class="tag bad">${esc(r.reason||'—')}</span></td></tr>`).join('')+`</tbody></table>`;
 }
+function renderPan(){
+  const P=D.pan||{rows:[],by_reason:{},pan_types:0,accepted_pan:0,g22:0};
+  const rows=P.rows||[];
+  const tbl = rows.length ? `<table><thead><tr><th>kind</th><th>级</th><th>向</th><th>锚点</th>
+      <th>position/struct</th><th>confirmed</th><th>terminal</th><th>state</th><th>emit</th></tr></thead><tbody>`+
+      rows.map(x=>`<tr><td class="mono">${esc(x.kind)}</td><td><span class="tag ${x.lv}">${x.lv}</span></td>
+        <td>${x.dir==='up'?'↑':'↓'}</td><td class="mono">${x.bar} @ ${fmt(x.price)}</td>
+        <td class="mono">${x.position_bar}</td><td class="mono">${x.confirmed_at??'—'}</td>
+        <td class="mono">${x.terminal_bar}</td>
+        <td><span class="tag ${x.state==='CONFIRMED'?'ok':'bad'}">${x.state}</span></td>
+        <td class="mono">${x.emit?'true':'false'}</td></tr>`).join('')+`</tbody></table>`
+    : '<div class="note">PAN 账本空（预期 0）：本样本 9 条盘整链全部在结构门被拒，未放宽任何阈值。</div>';
+  const reasons = Object.entries(P.by_reason).map(([k,v])=>`<b>${esc(k)}</b> ${v}`).join(' · ')||'—';
+  $('#panBox').innerHTML = `<div class="note">pan_types <b>${P.pan_types}</b> = accepted_pan <b>${P.accepted_pan}</b> + 拒 <b>${P.pan_types-P.accepted_pan}</b>（G22 违规 ${P.g22}）· 原因码：${reasons}</div>`+tbl;
+}
 function renderSignals(){
   $('#sigTable').innerHTML=`<table><thead><tr><th>类</th><th>kind</th><th>级</th><th>向</th><th>价</th>
     <th>position_bar</th><th>struct_verdict_bar</th><th>terminal_bar</th><th>born_at</th><th>confirmed_at</th><th>invalidated_at</th><th>state</th><th>emit</th></tr></thead><tbody>`+
@@ -715,6 +733,10 @@ function selfCheck(){
     D.signals.filter(x=>!(x.confirmed_at!=null&&x.terminal_bar!=null&&
       x.confirmed_at===x.src.confirmed_at&&x.born_at<=x.confirmed_at&&x.confirmed_at<=x.terminal_bar)).length);
   add('G21 违规', 0, D.counts.g21);
+  add('G22 PAN 违规', 0, D.counts.g22);
+  add('PAN tier=4 行数 = accepted_pan', D.counts.accepted_pan, (D.pan.rows||[]).length);
+  add('PAN 无 emit', 0, (D.pan.rows||[]).filter(x=>x.emit).length);
+  add('PAN 无一类点', 0, D.signals.filter(x=>x.cls===1&&(x.src?.divergence?.kind==='PAN')).length);
   add('buy 生于上行趋势', 0, D.counts.buy_born_on_up_trend);
   add('sell 生于下行趋势', 0, D.counts.sell_born_on_down_trend);
   add('锚点都是级别端点', 0, D.counts.anchor_not_level_end);
@@ -792,7 +814,7 @@ renderHead(); renderCounts(); renderLegend(); renderFoot();
 chart = makeChart($('#mainChart'));
 chart.setWindow(D.window[0],D.window[1]);
 chart.resize();
-renderSegTable(); renderPivots(); renderTrends(); renderDiv(); renderSigEvidence(); renderSignals(); renderRejects();
+renderSegTable(); renderPivots(); renderTrends(); renderDiv(); renderSigEvidence(); renderSignals(); renderRejects(); renderPan();
 bind();
 renderState();
 selfCheck();

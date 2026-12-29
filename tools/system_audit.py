@@ -303,6 +303,16 @@ check("CHK-082", sfun["g21"] == 0 and sfun["buy_born_on_up_trend"] == 0
       f"g21={sfun['g21']} buy_on_up={sfun['buy_born_on_up_trend']} "
       f"sell_on_down={sfun['sell_born_on_down_trend']}",
       "REBASELINE PR2-S1R2：禁止反号；funnel 计数必须为 0")
+check("CHK-083", sfun["g22"] == 0 and sfun["pan_rows"] == sfun["accepted_pan"]
+      and sfun["duplicate_pan"] == 0
+      and all(x.get("tier") == 4 and x.get("emits_signal") is False
+              for x in snap.signals if x.get("tier") == 4),
+      "G22 PAN tier=4：无一类点衍生、emits_signal 仍 false、漏斗与 div_rejects 双向对账",
+      f"g22={sfun['g22']} pan_rows={sfun['pan_rows']} accepted_pan={sfun['accepted_pan']} "
+      f"pan_types={sfun['pan_types']} by_reason={sfun['pan_by_reason']} "
+      f"dup={sfun['duplicate_pan']}",
+      "REBASELINE PR2-A4B2：PAN 只入 tier=4 watch；原因码族 no_center/still_in_center/"
+      "no_new_extreme/not_in_chain/force_fail_gate/macd_undefined/no_departure_window")
 engine_trend_div = [d for d in snap.divergences if d["kind"] == "TREND"]
 leave_hit = sum(1 for d in engine_trend_div
                 if d.get("c_source") in ("depart_seg", "last_absorbed"))

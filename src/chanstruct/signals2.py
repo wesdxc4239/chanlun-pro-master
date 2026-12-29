@@ -313,6 +313,162 @@ def third_class(pivots: Sequence[Pivot], segs: Sequence[Segment],
     return {"review": rows, "signals": keep}
 
 
+# ---------------------------------------------------------------- A4b-②：PAN（tier=4 watch）
+PAN_VALID_BARS = 240
+
+
+def _next_center_bar(pivots: Sequence[Pivot], segs: Sequence[Segment],
+                     level: str, after: int) -> Optional[int]:
+    """下一同级中枢的起始 bar（用于 valid_bars 提前截断）。"""
+    best = None
+    for p in pivots:
+        if p.level != level:
+            continue
+        b0 = int(min(segs[int(p.seg_start)].start.extreme_src,
+                     segs[int(p.seg_start)].end.extreme_src))
+        if b0 > after and (best is None or b0 < best):
+            best = b0
+    return best
+
+
+def pan_watch(div: Dict[str, Any], pivots: Sequence[Pivot],
+              segs: Sequence[Segment], bars: Sequence[Bar]) -> Optional[Dict[str, Any]]:
+    """盘整背驰 → `tier=4 / role=watch` 入账；**永不产生一类点**。
+
+    四字段与四态照走；失效 = 价格回到 C 的 `[zd, zg]` 区间内（严格比较）；
+    有效窗 = `min(confirmed+240, 下一同级中枢起始 bar, 末根)`。
+    """
+    if div.get("kind") != "PAN" or div.get("state") != "CONFIRMED":
+        return None
+    if div.get("tier") != 4 or div.get("role") != "watch":
+        return None
+    center = div.get("center") or {}
+    zg, zd = center.get("zg"), center.get("zd")
+    if zg is None or zd is None:
+        return None
+    up = div["direction"] == "up"
+    b_win = div.get("b_window") or []
+    if len(b_win) != 2:
+        return None
+    src_seg = div.get("b_seg")
+    if src_seg is None or not (0 <= src_seg < len(segs)):
+        return None
+    confirmed = segs[src_seg].confirmed_at
+    if confirmed is None:
+        return None
+    price = float(div["cur_metrics"]["hi" if up else "lo"])
+    born = int(b_win[1])
+    last = len(bars) - 1
+    nxt = _next_center_bar(pivots, segs, div["level"], born)
+    stop = min(last, confirmed + PAN_VALID_BARS, (nxt - 1) if nxt else last)
+    invalid_at = None
+    for j in range(int(confirmed) + 1, stop + 1):
+        # 回到中枢区间内：上行离开后 low 重新跌破 zg；下行离开后 high 重新升破 zd
+        if (bars[j].low < zg) if up else (bars[j].high > zd):
+            invalid_at = j
+            break
+    terminal = invalid_at if invalid_at is not None else stop
+    rec = {
+        "kind": "pan_watch",
+        "class": 4,
+        "tier": 4,
+        "role": "watch",
+        "priority_rank": 4,                  # TREND > SECOND > THIRD > PAN（只登记不接线）
+        "level": div["level"],
+        "direction": "up" if up else "down",
+        "price": round(price, 2),
+        "bar": born,
+        "emits_signal": False,
+        "valid_bars": PAN_VALID_BARS,
+        "macd_params": list(div.get("macd_params") or []),
+        "center": {"C": center.get("C"), "zg": round(float(zg), 2),
+                   "zd": round(float(zd), 2)},
+        "source": {"divergence": {"level": div["level"], "kind": "PAN",
+                                  "b": div.get("b"), "a": div.get("a"),
+                                  "chain": div.get("chain")},
+                   "b_seg": src_seg, "b_window": list(b_win),
+                   "confirmed_at": int(confirmed)},
+    }
+    rec = _finalize(rec, bars, born, int(confirmed), up, float(zg if up else zd))
+    rec.update({"state": ("INVALIDATED" if invalid_at is not None else "CONFIRMED"),
+                "invalidated_at": invalid_at, "terminal_bar": int(terminal)})
+    return rec
+
+
+def dedupe_pan(rows: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """G22 去重键 = `(level, PAN, b 锚点)`；重复进 `duplicate_pan`。"""
+    keep: List[Dict[str, Any]] = []
+    dup: List[Dict[str, Any]] = []
+    seen: Dict[Any, Dict[str, Any]] = {}
+    for r in rows:
+        key = (r["level"], "PAN", int(r["bar"]))
+        if key in seen:
+            dup.append({"pivot_key": list(key), "bar": r["bar"],
+                        "first_bar": seen[key]["bar"]})
+            continue
+        seen[key] = r
+        keep.append(r)
+    return {"signals": keep, "duplicate_pan": dup}
+
+
+def assert_pan_ledger(signals: Sequence[Dict[str, Any]],
+                      pan_divs: Sequence[Dict[str, Any]],
+                      funnel: Dict[str, Any],
+                      rejects: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """G22：tier=4 无一类点衍生、emits_signal 仍 false、PAN 漏斗与 div_rejects 双向对账。"""
+    bad: List[Dict[str, Any]] = []
+    pan_rows = [x for x in signals if x.get("tier") == 4]
+    for x in pan_rows:
+        if x.get("kind") != "pan_watch":
+            bad.append({"rule": "G22", "reason": "tier=4 非 pan_watch", "bar": x.get("bar")})
+        if x.get("class") == 1 or x.get("kind") in ("buy1", "sell1"):
+            bad.append({"rule": "G22", "reason": "PAN 衍生一类点", "bar": x.get("bar")})
+        if x.get("emits_signal") is not False:
+            bad.append({"rule": "G22", "reason": "PAN 翻了 emits_signal", "bar": x.get("bar")})
+        if x["struct_verdict_bar"] != x["bar"]:
+            bad.append({"rule": "G22", "reason": "struct_verdict_bar≠锚点", "bar": x.get("bar")})
+    # 一类点不得来自 PAN
+    for x in signals:
+        if x.get("class") == 1 and (x.get("source") or {}).get("divergence", {}).get("kind") == "PAN":
+            bad.append({"rule": "G22", "reason": "一类点源为 PAN", "bar": x.get("bar")})
+    # 双向对账：PAN 链数 = 接受数 + 各原因码拒数；且每个 PAN 拒都有原因码
+    pan_rej = [r for r in rejects
+               if (r.get("kind") or (r.get("c_anchor") or {}).get("kind")) == "PAN"]
+    family = {"no_center", "still_in_center", "no_new_extreme", "not_in_chain",
+              "force_fail_gate", "macd_undefined", "no_departure_window"}
+    for r in pan_rej:
+        if not r.get("reason"):
+            bad.append({"rule": "G22", "reason": "PAN 拒因缺原因码"})
+        elif r["reason"] not in family:
+            bad.append({"rule": "G22", "reason": "PAN 拒因不在原因码族",
+                        "code": r["reason"]})
+    pan_by = dict(funnel.get("pan_by_reason") or {})
+    counted: Dict[str, int] = {}
+    for r in pan_rej:
+        counted[r["reason"]] = counted.get(r["reason"], 0) + 1
+    if pan_by != counted:
+        bad.append({"rule": "G22", "reason": "pan_by_reason 与 div_rejects 不一致",
+                    "funnel": pan_by, "rejects": counted})
+    if sum(pan_by.values()) != len(pan_rej):
+        bad.append({"rule": "G22", "reason": "PAN 原因码计数 ≠ PAN 拒数",
+                    "code_sum": sum(pan_by.values()), "pan_rejects": len(pan_rej)})
+    if funnel.get("pan_types", 0) != funnel.get("accepted_pan", 0) + len(pan_rej):
+        bad.append({"rule": "G22", "reason": "pan_types ≠ accepted_pan + 拒数",
+                    "pan_types": funnel.get("pan_types"),
+                    "accepted_pan": funnel.get("accepted_pan"),
+                    "rejects": len(pan_rej)})
+    if funnel.get("accepted_pan", 0) != len(pan_divs):
+        bad.append({"rule": "G22", "reason": "accepted_pan ≠ PAN 账本条数",
+                    "accepted_pan": funnel.get("accepted_pan"),
+                    "divs": len(pan_divs)})
+    if len(pan_rows) != len(pan_divs):
+        bad.append({"rule": "G22", "reason": "tier=4 行数 ≠ 接受 PAN 数",
+                    "rows": len(pan_rows), "divs": len(pan_divs)})
+    if bad:
+        raise ValueError(f"G22 PAN 账本违规 {len(bad)} 条: {bad[:3]}")
+    return bad
+
+
 # ---------------------------------------------------------------- G19 四字段（两条断言）
 def assert_four_fields(signals: Sequence[Dict[str, Any]]) -> Dict[str, List[Dict[str, Any]]]:
     """G19 拆两条（A4b-①）：
@@ -415,7 +571,8 @@ def dedupe_third(rows: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
 # ---------------------------------------------------------------- 主入口
 def build_signals(cfg: ChanConfig, divergences: Sequence[Dict[str, Any]],
                   pivots: Sequence[Pivot], segs: Sequence[Segment],
-                  bars: Sequence[Bar], rungs: Sequence[Rung] = ()) -> Dict[str, Any]:
+                  bars: Sequence[Bar], rungs: Sequence[Rung] = (),
+                  div_report: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     first: List[Dict[str, Any]] = []
     for d in divergences:
         s = first_class(d, segs, bars)
@@ -428,14 +585,22 @@ def build_signals(cfg: ChanConfig, divergences: Sequence[Dict[str, Any]],
             second.append(s2)
     third = third_class(pivots, segs, bars, rungs)
     deduped = dedupe_third(third["signals"])
+    # A4b-②：PAN → tier=4 watch（永不产生一类点；不翻 emits_signal）
+    pan_rows = [r for r in (pan_watch(d, pivots, segs, bars) for d in divergences) if r]
+    pan_dd = dedupe_pan(pan_rows)
+    pan_divs = [d for d in divergences if d.get("kind") == "PAN"]
     pivots_with_seal = sum(1 for p in pivots if (p.evidence or {}).get("third_point"))
     anchor_violations = assert_third_level_anchor(deduped["signals"], pivots_with_seal)
-    signals = sorted(first + second + deduped["signals"],
+    signals = sorted(first + second + deduped["signals"] + pan_dd["signals"],
                      key=lambda x: (x["bar"], x["class"], x["kind"]))
     four_violations = assert_four_fields(signals)
     direction_violations = assert_direction(signals)
+    _funnel = (div_report or {}).get("funnel") or {}
+    _rejects = (div_report or {}).get("rejects") or []
+    pan_violations = assert_pan_ledger(signals, pan_divs, _funnel, _rejects)
     counts = {
         "c1": len(first), "c2": len(second), "c3": len(deduped["signals"]),
+        "c4": len(pan_dd["signals"]), "pan": len(pan_dd["signals"]),
         "buy1": sum(1 for x in signals if x["kind"] == "buy1"),
         "sell1": sum(1 for x in signals if x["kind"] == "sell1"),
         "buy2": sum(1 for x in signals if x["kind"] == "buy2"),
@@ -451,6 +616,8 @@ def build_signals(cfg: ChanConfig, divergences: Sequence[Dict[str, Any]],
         "third_point_review": third["review"],
         "third_point_rejects": [r for r in third["review"] if not r["keep"]],
         "duplicate_third": deduped["duplicate_third"],
+        "duplicate_pan": pan_dd["duplicate_pan"],
+        "pan_rows": pan_dd["signals"],
         "counts": counts,
         "state_distribution": states,
         "funnel": {
@@ -477,6 +644,12 @@ def build_signals(cfg: ChanConfig, divergences: Sequence[Dict[str, Any]],
             "g19b": len(four_violations["g19b"]),
             "g20": len(anchor_violations),
             "g21": len(direction_violations),
+            "g22": len(pan_violations),
+            "pan_types": _funnel.get("pan_types", 0),
+            "accepted_pan": _funnel.get("accepted_pan", 0),
+            "pan_by_reason": dict(_funnel.get("pan_by_reason") or {}),
+            "pan_rows": len(pan_dd["signals"]),
+            "duplicate_pan": len(pan_dd["duplicate_pan"]),
             "buy_born_on_up_trend": sum(
                 1 for x in signals
                 if (x.get("source") or {}).get("divergence", {}).get("trend_direction") == "up"

@@ -355,9 +355,16 @@ def build_divergences(
               "b_core_core_last": 0, "b_core_after": 0,
               "b_gap0": 0, "b_gap1_enter_pullback": 0,
               "no_departure_window": 0,
+              "no_center": 0, "still_in_center": 0, "macd_undefined": 0,
               "accepted_trend": 0, "accepted_pan": 0}
     gate: List[Dict[str, Any]] = []
     seen: set = set()
+    funnel["pan_by_reason"] = {}
+
+    def pan_bump(code: str) -> None:
+        """PAN 原因码计数（G22 与 div_rejects 双向对账用；与 TREND 计数分开记）。"""
+        funnel[code] = funnel.get(code, 0) + 1
+        funnel["pan_by_reason"][code] = funnel["pan_by_reason"].get(code, 0) + 1
 
     for t in trends:
         ms = [by_id[i] for i in t.pivots if i in by_id]
@@ -387,23 +394,44 @@ def build_divergences(
         else:
             funnel["pan_types"] += 1
             if len(ms) != len(t.pivots) or len(ms) != 1:
-                funnel["not_in_chain"] += 1
+                pan_bump("not_in_chain")
+                rejects.append({"reason": "not_in_chain", "chain": t.idx, "level": t.level,
+                                "kind": "PAN", "pivots": [p.idx + 1 for p in ms],
+                                "detail": "中枢链不完整（非单中枢）"})
                 continue
             A = B = ms[0]
+            # A4b-② P-B0：C 存在且未被后续同级别中枢完全覆盖（覆盖 → 该中枢不成 C）
+            cover = next((p for p in pivots
+                          if p.level == B.level and p.idx > B.idx
+                          and p.zd <= B.zd and B.zg <= p.zg and p.idx in by_id), None)
+            if cover is not None:
+                pan_bump("no_center")
+                rejects.append({"reason": "no_center", "chain": t.idx, "level": t.level,
+                                "kind": "PAN", "pivots": [p.idx + 1 for p in ms],
+                                "detail": "center_covered", "C": B.idx + 1,
+                                "covered_by": cover.idx + 1,
+                                "zg": round(B.zg, 2), "zd": round(B.zd, 2)})
+                continue
             b_seg, b_src = pick_departure(B, t.direction, segments)
             a_seg, c_src = pick_departure(B, OPPOSITE[t.direction], segments)
             c_seg = None
-            kind, role, ref_dir = "PAN", "diagnostic", t.direction
+            kind, role, ref_dir = "PAN", "watch", t.direction
 
         if b_seg is None:
-            funnel["b_missing"] += 1
-            rejects.append({"reason": "b_missing", "chain": t.idx, "level": t.level,
-                            "kind": kind, "pivots": [p.idx + 1 for p in ms]})
+            # A4b-②：PAN 的「无离开段」= 价格仍在 C 内 → still_in_center
+            code = "still_in_center" if kind == "PAN" else "b_missing"
+            (pan_bump(code) if kind == "PAN" else funnel.__setitem__(
+                "b_missing", funnel["b_missing"] + 1))
+            rejects.append({"reason": code, "chain": t.idx, "level": t.level,
+                            "kind": kind, "pivots": [p.idx + 1 for p in ms],
+                            "detail": ("C 无同向离开段" if kind == "PAN" else None)})
             continue
         if kind == "PAN" and a_seg is None:
-            funnel["a_missing"] += 1
-            rejects.append({"reason": "a_missing", "chain": t.idx, "level": t.level,
-                            "kind": kind, "pivots": [p.idx + 1 for p in ms]})
+            # A4b-②：无反向离开段 → 无法同链比较
+            pan_bump("not_in_chain")
+            rejects.append({"reason": "not_in_chain", "chain": t.idx, "level": t.level,
+                            "kind": kind, "pivots": [p.idx + 1 for p in ms],
+                            "detail": "C 无反向离开段（a 缺失）"})
             continue
         b_u = unit_of(b_seg, t.level)
         ref_seg = c_seg if kind == "TREND" else a_seg
@@ -414,24 +442,92 @@ def build_divergences(
                             "kind": kind, "b": b_seg, "c": ref_seg})
             continue
         if b_u["type"] == "rung" and r_u["type"] == "rung" and b_u["idx"] == r_u["idx"]:
-            funnel["b_eq_c"] += 1
-            rejects.append({"reason": "b_eq_c", "chain": t.idx, "level": t.level,
+            code = "not_in_chain" if kind == "PAN" else "b_eq_c"
+            (pan_bump(code) if kind == "PAN" else funnel.__setitem__(
+                "b_eq_c", funnel["b_eq_c"] + 1))
+            rejects.append({"reason": code, "chain": t.idx, "level": t.level,
                             "kind": kind, "unit": b_u["idx"],
-                            "anchor": {"b": b_seg, "ref": ref_seg}})
+                            "anchor": {"b": b_seg, "ref": ref_seg},
+                            "detail": ("a/b 落在同一 rung 单元" if kind == "PAN" else None)})
             continue
         if b_u["type"] == "seg" and r_u["type"] == "seg" and b_u["idx"] == r_u["idx"]:
-            funnel["b_eq_c"] += 1
-            rejects.append({"reason": "b_eq_c", "chain": t.idx, "level": t.level,
-                            "kind": kind, "anchor": {"b": b_seg, "ref": ref_seg}})
+            code = "not_in_chain" if kind == "PAN" else "b_eq_c"
+            (pan_bump(code) if kind == "PAN" else funnel.__setitem__(
+                "b_eq_c", funnel["b_eq_c"] + 1))
+            rejects.append({"reason": code, "chain": t.idx, "level": t.level,
+                            "kind": kind, "anchor": {"b": b_seg, "ref": ref_seg},
+                            "detail": ("a/b 同一线段" if kind == "PAN" else None)})
             continue
         core = owner_core(b_seg)
         if core is not None:
-            funnel["b_owned_by_core"] += 1
-            rejects.append({"reason": "b_owned_by_core", "chain": t.idx,
+            code = "still_in_center" if kind == "PAN" else "b_owned_by_core"
+            (pan_bump(code) if kind == "PAN" else funnel.__setitem__(
+                "b_owned_by_core", funnel["b_owned_by_core"] + 1))
+            rejects.append({"reason": code, "chain": t.idx,
                             "level": t.level, "kind": kind, "b": b_seg,
                             "b_owned_by": core,
-                            "anchor": {"c": ref_seg}})
+                            "anchor": {"c" if kind == "TREND" else "a": ref_seg},
+                            "detail": ("b 属于 C 核心段" if kind == "PAN" else None)})
             continue
+
+        # A4b-②（2026-12-29）PAN 结构门 P-B1/P-B2/P-B3（不产生一类点，只入 tier=4 watch 账）
+        pan_gates: Dict[str, Any] = {}
+        if kind == "PAN":
+            def _px(u: Dict[str, Any]) -> Dict[str, float]:
+                b0, b1 = min(u["bars"]), max(u["bars"])
+                seg = bars[b0:b1 + 1]
+                return {"hi": max(float(x.high) for x in seg),
+                        "lo": min(float(x.low) for x in seg),
+                        "t0": b0, "t1": b1}
+
+            bp, ap = _px(b_u), _px(r_u)
+            up = ref_dir == "up"
+            want = "up" if up else "down"
+            b_side = ("up" if bp["hi"] > B.zg else
+                      ("down" if bp["lo"] < B.zd else None))
+            a_side = ("up" if ap["hi"] > B.zg else
+                      ("down" if ap["lo"] < B.zd else None))
+            pan_gates = {
+                "P-B0": {"pass": True, "C": B.idx + 1,
+                         "zg": round(B.zg, 2), "zd": round(B.zd, 2)},
+                "P-B1": {"pass": b_side == want, "b_side": b_side, "want": want},
+            }
+            if b_side != want:
+                # b 未同向越出 C（或未越界）→ 价格仍在中枢内
+                pan_bump("still_in_center")
+                rejects.append({"reason": "still_in_center", "chain": t.idx,
+                                "level": t.level, "kind": "PAN", "b": b_seg,
+                                "b_side": b_side, "want": want,
+                                "zg": round(B.zg, 2), "zd": round(B.zd, 2),
+                                "pan_gates": pan_gates})
+                continue
+            # P-B3：a 与 b 同链 —— 二者都是 C 的离开段（同一条中枢链），且不是同一条
+            pb3 = (a_seg != b_seg)
+            pan_gates["P-B3"] = {"pass": pb3, "a_side": a_side, "b_side": b_side,
+                                 "a_seg": a_seg, "b_seg": b_seg}
+            if not pb3:
+                pan_bump("not_in_chain")
+                rejects.append({"reason": "not_in_chain", "chain": t.idx,
+                                "level": t.level, "kind": "PAN", "b": b_seg,
+                                "a": a_seg, "a_side": a_side, "b_side": b_side,
+                                "detail": "a/b 不同链或同一条", "pan_gates": pan_gates})
+                continue
+            # P-B2：K1 range 新极值；K2 反向离开（a 与 b 从同一侧离开 C，不要求新极值）
+            k1 = (bp["hi"] > ap["hi"]) if up else (bp["lo"] < ap["lo"])
+            k2 = (a_side == b_side)
+            pan_gates["P-B2"] = {"pass": bool(k1 or k2), "k1": bool(k1), "k2": bool(k2),
+                                 "path": "K1" if k1 else ("K2" if k2 else None),
+                                 "b_hi": round(bp["hi"], 2), "b_lo": round(bp["lo"], 2),
+                                 "a_hi": round(ap["hi"], 2), "a_lo": round(ap["lo"], 2)}
+            if not pan_gates["P-B2"]["pass"]:
+                pan_bump("no_new_extreme")
+                rejects.append({"reason": "no_new_extreme", "chain": t.idx,
+                                "level": t.level, "kind": "PAN", "b": b_seg,
+                                "a": a_seg, "direction": ref_dir,
+                                "cur_hi": round(bp["hi"], 2), "cur_lo": round(bp["lo"], 2),
+                                "ref_hi": round(ap["hi"], 2), "ref_lo": round(ap["lo"], 2),
+                                "pan_gates": pan_gates, "bars": list(b_u["bars"])})
+                continue
 
         # G12（A6-R2）：b 必须是进入 B 前最后一条趋势方向段
         if kind == "TREND":
@@ -463,8 +559,32 @@ def build_divergences(
             "c": None}
         # b 段本身不得伸进 B：段终点越过 B.s1 **且** 度量窗口横跨 B.s1 才截断
         # （段终点 ≤ B.s1 时窗口虽长于段，也不属于「伸入 B 内部」；PAN 的 b 在 B 之后，不受影响）
-        if (window_trim["b"]["b_seg_end"] > s1
-                and b_win[0] < s1 < b_win[1]):
+        # 【A4b-① 裁定 2 正式补充】b 一律按「段窗口」判定，不按单元窗口强裁：
+        #   以 b 段的实际终点 `b_seg_end` 与 B.s1 比较，且要求度量窗口真的横跨 B.s1，
+        #   两个条件同时成立才截断；单按单元窗口（rung/中枢跨度）会把 b 裁穿、把 PAN 裁反。
+        if kind == "PAN":
+            # A4b-②：PAN 的 b 窗口不得包含 C 的震荡区 → 起点裁到 C.e1（a 窗口不裁）
+            window_trim["b"].update({"bound_e1": e1, "mode": "pan_clip_start"})
+            if b_win[0] < e1:
+                window_trim["b"].update({"applied": True, "after": [e1, b_win[1]],
+                                         "clipped_bars": e1 - b_win[0],
+                                         "degenerate": bool(b_win[1] - e1 + 1 <= 1)})
+                b_win = [e1, b_win[1]]
+            else:
+                window_trim["b"]["after"] = list(b_win)
+            if b_win[1] - b_win[0] + 1 <= 1:
+                pan_bump("no_departure_window")
+                rejects.append({"reason": "no_departure_window",
+                                "c_anchor": {"level": t.level, "kind": kind,
+                                             "b": b_u["idx"], "cur": b_u["idx"],
+                                             "ref": r_u["idx"], "chain": t.idx},
+                                "direction": ref_dir,
+                                "b_before": window_trim["b"]["before"],
+                                "b_after": list(b_win), "bound_e1": e1,
+                                "pan_gates": pan_gates, "window_trim": window_trim})
+                continue
+        elif (window_trim["b"]["b_seg_end"] > s1
+              and b_win[0] < s1 < b_win[1]):
             window_trim["b"].update({"applied": True, "after": [b_win[0], s1],
                                      "clipped_bars": b_win[1] - s1})
             b_win = [b_win[0], s1]
@@ -504,7 +624,9 @@ def build_divergences(
         anchor = {"level": t.level, "kind": kind, "b": b_u["idx"],
                   "cur": cur_u["idx"], "ref": ref_u["idx"], "chain": t.idx}
         # new_extreme 必需（range 口径）：cur 必须创新极值且力度更弱
-        ok_ext = (cm["hi"] > rm["hi"]) if ref_dir == "up" else (cm["lo"] < rm["lo"])
+        # PAN 的新极值/反向离开已由 P-B2 判定（K1/K2），此处只对 TREND 复用
+        ok_ext = True if kind == "PAN" else (
+            (cm["hi"] > rm["hi"]) if ref_dir == "up" else (cm["lo"] < rm["lo"]))
         if not ok_ext:
             funnel["no_new_extreme"] += 1
             rejects.append({"reason": "no_new_extreme", "c_anchor": anchor,
@@ -526,7 +648,8 @@ def build_divergences(
         fg = force_gates(t.level, cm, rm, cur_s, ref_s,
                          FORCE_THRESHOLDS.get(t.level))
         if not fg["pass"]:
-            funnel["force_fail_gate"] += 1
+            (pan_bump("force_fail_gate") if kind == "PAN"
+             else funnel.__setitem__("force_fail_gate", funnel["force_fail_gate"] + 1))
             rejects.append({"reason": "force_fail_gate", "c_anchor": anchor,
                             "force_fail_gate": fg["fails"],
                             "ratios": {k: (None if v is None else round(v, 4))
@@ -537,7 +660,8 @@ def build_divergences(
                             "len_ratio": fg["len_ratio"],
                             "cross_b": fg["cross_b"], "cross_c": fg["cross_c"],
                             "macd_params": fg["params"],
-                            "window_trim": window_trim})
+                            "window_trim": window_trim,
+                            "pan_gates": (pan_gates or None) if kind == "PAN" else None})
             continue
 
 
@@ -562,6 +686,7 @@ def build_divergences(
             "b_seg": b_seg, "b_span": span_cur, "b_source": b_src,
             "b_window": list(b_win), "c_window": (list(c_win) if c_win else None),
             "window_trim": window_trim,
+            "pan_gates": (pan_gates or None) if kind == "PAN" else None,
             "b_dir": segments[b_seg].direction,
             "b_core_pos": (b_core_pos(A, b_seg, cfg) if kind == "TREND" else None),
             "b_gap": (b_pick["gap"] if kind == "TREND" else None),
@@ -608,7 +733,11 @@ def build_divergences(
                         "a_owned_by": getattr(segments[ref_seg], "owned_by", None),
                         "a_bars": list(r_u["bars"]),
                         "anchor_span": span_cur,
-                        "rule": "a+A+b，b 弱于 a（盘整背驰，仅诊断）"})
+                        "rule": "a+C+b，b 弱于 a（盘整背驰）；P-B0..P-B4，tier=4 watch，不产生一类点"})
+            rec.update({"tier": 4, "pan_gates": pan_gates, "valid_bars": 240,
+                        "center": {"C": B.idx + 1, "zg": round(B.zg, 2),
+                                   "zd": round(B.zd, 2),
+                                   "e1": e1, "s1": s1}})
         ledger.append(rec)
         if kind == "TREND":
             funnel["b_gap1_enter_pullback" if b_pick["gap"] == 1 else "b_gap0"] += 1

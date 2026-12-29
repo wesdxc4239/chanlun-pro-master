@@ -276,6 +276,8 @@ def main() -> None:
                 for x in signals]
     signal_rejects = list(snap["signals_report"]["third_point_rejects"])
     funnel = snap["signals_report"]["funnel"]
+    pan_rows = [x for x in sig_rows if x["cls"] == 4]
+    pan_by_reason = dict(funnel.get("pan_by_reason") or {})
 
     # ---------------- 逐段明细（全量 204） ----------------
     seg_rows = [{
@@ -370,6 +372,9 @@ def main() -> None:
         "g9": len(snap["trend_chain_violations"]),
         "signature_groups": len(snap["signature_groups"]),
         "g19": funnel["g19"], "g20": funnel["g20"], "g21": funnel["g21"],
+        "g22": funnel["g22"], "c4": sum(1 for x in sig_rows if x["cls"] == 4),
+        "pan_types": funnel.get("pan_types", 0),
+        "accepted_pan": funnel.get("accepted_pan", 0),
         "duplicate_third": funnel["duplicate_third"],
         "anchor_not_level_end": funnel["anchor_not_level_end"],
         "buy_born_on_up_trend": funnel["buy_born_on_up_trend"],
@@ -415,6 +420,10 @@ def main() -> None:
         "trends": trend_rows,
         "divergences": div_rows,
         "signals": sig_rows,
+        "pan": {"rows": pan_rows, "by_reason": pan_by_reason,
+                "pan_types": funnel.get("pan_types", 0),
+                "accepted_pan": funnel.get("accepted_pan", 0),
+                "g22": funnel.get("g22", 0)},
         "signal_rejects": signal_rejects,
         "funnel": funnel,
         "segments": seg_rows,

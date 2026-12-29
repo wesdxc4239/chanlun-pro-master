@@ -263,7 +263,8 @@ class ChanEngine:
         # PR2 信号层：按新背驰账本 + 三类点重建 signals（旧流式 51 条归档 deprecated）。
         self.signals_report = build_signals(self.cfg, div_rep["divergences"],
                                             self.pivots.pivots, segs, self.bars,
-                                            self.rungs.rungs)
+                                            self.rungs.rungs,
+                                            div_report=div_rep)
         # 高一级走势段：与 level_chain 共用唯一 Builder，不在报告脚本里另行拼装。
         upper = build_upper(self.rungs.rungs)
         gaps_out = [g.to_dict() for g in self.gap_report().gaps]
