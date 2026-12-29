@@ -82,6 +82,95 @@ def pick_departure(pivot: Pivot, direction: str,
     return None, "missing"
 
 
+# ---------------------------------------------------------------- A4a（MACD 力度门）
+MACD_PARAMS_BY_LEVEL = {"L3": (12, 26, 9), "L4": (300, 650, 225)}
+"""A4a：按级别选参，单一时序——**原始 1m 收盘价**上算 EMA/DIF/DEA，不重采样、
+不用包含处理后的 K 线、不建第二套。HIST = 2*(DIF-DEA)。"""
+
+FORCE_GATES = ("r_amp", "r_slope", "r_area", "r_dif", "r_dea")
+FORCE_EPS = 1e-6
+FORCE_THRESHOLDS: Dict[str, Dict[str, float]] = {}
+
+
+def macd_for_level(level: str, bars: Sequence[Bar], cache: Dict[str, Any]) -> Any:
+    from .macd import Macd
+
+    if level not in cache:
+        m = Macd(*MACD_PARAMS_BY_LEVEL[level])
+        m.compute(list(bars))
+        cache[level] = m
+    return cache[level]
+
+
+def same_dir_stats(macd: Any, i0: int, i1: int, direction: str) -> Dict[str, Any]:
+    """同向取值：area=Σ|HIST|（仅同向柱）、peak_dif/peak_dea=同向 max|DIF/DEA|。
+
+    禁止 `abs(sum(HIST))`、禁止把反向柱计入。分母由 bars==0 触发 None。
+    """
+    sign = 1 if direction == "up" else -1
+    lo, hi = min(i0, i1), max(i0, i1)
+    hi = min(hi, len(macd.hist) - 1)
+    area = 0.0
+    peak_dif = peak_dea = 0.0
+    n = 0
+    prev = None
+    crosses = 0
+    for j in range(lo, hi + 1):
+        h = macd.hist[j]
+        s = 1 if h > 0 else (-1 if h < 0 else 0)
+        if s != 0:
+            if prev is not None and s != prev:
+                crosses += 1
+            prev = s
+        if s == sign:
+            area += abs(h)
+            peak_dif = max(peak_dif, abs(macd.dif[j]))
+            peak_dea = max(peak_dea, abs(macd.dea[j]))
+            n += 1
+    return {"area": area, "peak_dif": peak_dif, "peak_dea": peak_dea,
+            "bars": n, "cross": crosses, "len": hi - lo + 1, "span": [lo, hi]}
+
+
+def _ratio(a: float, b: float) -> Optional[float]:
+    if b is None or abs(b) <= FORCE_EPS:
+        return None
+    return a / b
+
+
+def force_gates(level: str, cur: Dict[str, float], ref: Dict[str, float],
+                cur_s: Dict[str, Any], ref_s: Dict[str, Any],
+                thresholds: Optional[Dict[str, float]] = None) -> Dict[str, Any]:
+    """五门全 required：r_amp/r_slope/r_area/r_dif/r_dea，默认阈值 1.0。
+
+    任一门 None（分母 ≤1e-6 或该 span 无同向柱/同向 DIF/DEA）→ FAIL `macd_undefined`。
+    """
+    th = {k: 1.0 for k in FORCE_GATES}
+    th.update(thresholds or {})
+    r = {
+        "r_amp": _ratio(cur["amplitude"], ref["amplitude"]),
+        "r_slope": _ratio(cur["slope"], ref["slope"]),
+        "r_area": (_ratio(cur_s["area"], ref_s["area"])
+                   if cur_s["bars"] and ref_s["bars"] else None),
+        "r_dif": (_ratio(cur_s["peak_dif"], ref_s["peak_dif"])
+                  if cur_s["bars"] and ref_s["bars"] else None),
+        "r_dea": (_ratio(cur_s["peak_dea"], ref_s["peak_dea"])
+                  if cur_s["bars"] and ref_s["bars"] else None),
+    }
+    gates = {}
+    for k in FORCE_GATES:
+        v = r[k]
+        if v is None:
+            gates[k] = {"ok": False, "value": None, "reason": "macd_undefined"}
+        else:
+            gates[k] = {"ok": v < th[k], "value": round(v, 4), "threshold": th[k]}
+    fails = [k for k in FORCE_GATES if not gates[k]["ok"]]
+    return {"params": MACD_PARAMS_BY_LEVEL[level], "ratios": r, "gates": gates,
+            "fails": fails, "pass": not fails,
+            "len_ratio": (round(cur_s["len"] / ref_s["len"], 4) if ref_s["len"] else None),
+            "cross_b": ref_s["cross"], "cross_c": cur_s["cross"],
+            "area_b": round(ref_s["area"], 4), "area_c": round(cur_s["area"], 4)}
+
+
 def pick_b(A: Pivot, B: Pivot, direction: str, segments: Sequence[Segment],
            cfg: ChanConfig) -> Dict[str, Any]:
     """A6-R2（2026-12-29）：b 按 `B.enter_seg` 方向分流，**不再**从 A 取。
@@ -250,9 +339,10 @@ def build_divergences(
 
     ledger: List[Dict[str, Any]] = []
     rejects: List[Dict[str, Any]] = []
+    macd_cache: Dict[str, Any] = {}
     funnel = {"trend_types": 0, "pan_types": 0, "not_in_chain": 0, "b_missing": 0,
               "a_missing": 0, "c_invalid": 0, "b_eq_c": 0, "no_new_extreme": 0,
-              "not_weaker": 0, "b_owned_by_core": 0, "gate_violation": 0,
+              "not_weaker": 0, "force_fail_gate": 0, "b_owned_by_core": 0, "gate_violation": 0,
               "g12_rejected": 0, "gap_invalid": 0,
               "b_core_before": 0, "b_core_core_first": 0, "b_core_core_middle": 0,
               "b_core_core_last": 0, "b_core_after": 0,
@@ -352,7 +442,8 @@ def build_divergences(
 
         # 比较方向：TREND 比 c/b（c=离开段、b=进入段）；PAN 比 b/a
         cur_u, ref_u = (r_u, b_u) if kind == "TREND" else (b_u, r_u)
-        cm, rm = _metrics(cur_u, macd, bars), _metrics(ref_u, macd, bars)
+        mlv = macd_for_level(t.level, bars, macd_cache)
+        cm, rm = _metrics(cur_u, mlv, bars), _metrics(ref_u, mlv, bars)
         score = scorer.score(cm, rm)
         anchor = {"level": t.level, "kind": kind, "b": b_u["idx"],
                   "cur": cur_u["idx"], "ref": ref_u["idx"], "chain": t.idx}
@@ -365,12 +456,6 @@ def build_divergences(
                             "ref_hi": round(rm["hi"], 2), "ref_lo": round(rm["lo"], 2),
                             "direction": ref_dir, "bars": cur_u["bars"]})
             continue
-        if score >= cfg.divergence_threshold:
-            funnel["not_weaker"] += 1
-            rejects.append({"reason": "not_weaker", "c_anchor": anchor,
-                            "score": round(score, 4)})
-            continue
-
         key = (t.level, kind, cur_u["idx"], ref_u["idx"])
         if key in seen:
             funnel["gate_violation"] += 1
@@ -378,6 +463,26 @@ def build_divergences(
                          "key": list(key)})
             continue
         seen.add(key)
+
+        # A4a 五门（全 required；任一门 ≥1 或 None 即拒）
+        cur_s = same_dir_stats(mlv, cur_u["bars"][0], cur_u["bars"][1], ref_dir)
+        ref_s = same_dir_stats(mlv, ref_u["bars"][0], ref_u["bars"][1], ref_dir)
+        fg = force_gates(t.level, cm, rm, cur_s, ref_s,
+                         FORCE_THRESHOLDS.get(t.level))
+        if not fg["pass"]:
+            funnel["force_fail_gate"] += 1
+            rejects.append({"reason": "force_fail_gate", "c_anchor": anchor,
+                            "force_fail_gate": fg["fails"],
+                            "ratios": {k: (None if v is None else round(v, 4))
+                                       for k, v in fg["ratios"].items()},
+                            "gates": fg["gates"],
+                            "weighted_score": round(score, 4),
+                            "area_b": fg["area_b"], "area_c": fg["area_c"],
+                            "len_ratio": fg["len_ratio"],
+                            "cross_b": fg["cross_b"], "cross_c": fg["cross_c"],
+                            "macd_params": fg["params"]})
+            continue
+
 
         g10 = (_g10_trend(t, A, B, b_seg, ref_seg, b_u, r_u, segments)
                if kind == "TREND" else _g10_pan(t, B, b_seg, a_seg, b_u, r_u, segments))
@@ -410,10 +515,18 @@ def build_divergences(
                           and B.enter_seg < len(segments) else None),
             "score": round(score, 4),
             "threshold": cfg.divergence_threshold,
+            "state": "CONFIRMED",
             "new_extreme": {"pass": True,
                             "cur_hi": round(cm["hi"], 2), "cur_lo": round(cm["lo"], 2),
                             "ref_hi": round(rm["hi"], 2), "ref_lo": round(rm["lo"], 2)},
             "b_owned_by": getattr(segments[b_seg], "owned_by", None),
+            "force": {"pass": True, "gates": fg["gates"],
+                      "ratios": {k: (None if v is None else round(v, 4))
+                                 for k, v in fg["ratios"].items()},
+                      "area_b": fg["area_b"], "area_c": fg["area_c"],
+                      "len_ratio": fg["len_ratio"],
+                      "cross_b": fg["cross_b"], "cross_c": fg["cross_c"]},
+            "macd_params": fg["params"],
             "cur_metrics": {k: round(v, 4) for k, v in cm.items()},
             "ref_metrics": {k: round(v, 4) for k, v in rm.items()},
             "b_bars": list(b_u["bars"]),

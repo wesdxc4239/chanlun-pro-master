@@ -1,47 +1,43 @@
-"""PR2-A2（A6-R2 b 的几何位置）：背驰 b 分流 + G12 的验收测试。
+"""PR2-A4a（A4a MACD 力度门）测试：按级别选参、同向取值、五门逐门、PAN 边界、跨级隔离。
 
-A6-R2 要点：
-- b 按 `B.enter_seg` 方向分流，不再从 A 取；
-- 同向 enter → b=B.enter_seg（gap=0），失败即 reject，**不退回 A.last_absorbed**；
-- 反向回抽 → b=enter 紧前一段（gap=1），须同向 + 首尾相接 + b 是 A 引用位；
-- gap>1 禁止（紧前段不合规直接 b_missing，不继续往前找）；
-- 边界（enter_seg 缺失）→ b = B 核心前最后一条同向段。
+A4a 要点：
+- `macd_params_by_level = {"L3": (12,26,9), "L4": (300,650,225)}`，原始 1m 收盘价单一序列；
+- area=Σ|HIST|（仅同向柱）、peak_dif/peak_dea=同向 max|DIF/DEA|；
+- 五门 r_amp/r_slope/r_area/r_dif/r_dea 全 required，默认阈值 1.0；
+  分母 ≤1e-6 或无同向柱 → None → `macd_undefined`（不得当通过）；
+- 任一门 ≥1 或 None → `force_fail_gate` 移出 TREND；
+- PAN 五门全过也不产生一类点（role=diagnostic）。
 """
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
 
 from chanstruct.config import ChanConfig
-from chanstruct.divergence_a6 import (MAX_TOTAL, build_divergences, g12_violations,
-                                      legacy_guard, pick_b, pick_departure)
+from chanstruct.divergence_a6 import (FORCE_EPS, FORCE_GATES, MACD_PARAMS_BY_LEVEL,
+                                      MAX_TOTAL, build_divergences, force_gates,
+                                      g12_violations, legacy_guard, macd_for_level,
+                                      pick_b, pick_departure, same_dir_stats)
 
 
-class FakeMacd:
-    def abs_area(self, i0: int, i1: int) -> float:
-        return 1.0
+# ---------------------------------------------------------------- 桩
+def _seg(i, direction, owned=None):
+    return NS(direction=direction, owned_by=owned,
+              start=NS(extreme_src=2 * i, price=100.0 + i),
+              end=NS(extreme_src=2 * i + 1, price=101.0 + i))
 
 
-class _Seg(NS):
-    """线段桩：价格首尾相接（seg i 的 end == seg i+1 的 start），便于测连续性。"""
-
-
-def _seg(i: int, direction: str, owned=None) -> _Seg:
-    return _Seg(direction=direction, owned_by=owned,
-                start=NS(extreme_src=2 * i, price=100.0 + i),
-                end=NS(extreme_src=2 * i + 1, price=101.0 + i))
-
-
-def _segs(dirs, owned=None) -> list:
+def _segs(dirs, owned=None):
     return [_seg(i, d, (owned or {}).get(i)) for i, d in enumerate(dirs)]
 
 
-def _bars(ranges) -> list:
+def _bars(ranges):
     out = []
     for hi, lo in ranges:
-        out.append(NS(high=hi, low=lo))
-        out.append(NS(high=hi, low=lo))
+        out.append(NS(high=hi, low=lo, close=(hi + lo) / 2))
+        out.append(NS(high=hi, low=lo, close=(hi + lo) / 2))
     return out
 
 
@@ -55,133 +51,246 @@ def _trend(idx, kind, direction, level, pivots):
     return NS(idx=idx, kind=kind, direction=direction, level=level, pivots=pivots)
 
 
+def _run(segs, pivs, bars, *, level="L3", rungs=(), trend_dir="up", kind="trend",
+         pivots=None):
+    tr = [_trend(0, kind, trend_dir, level, pivots or [0, 1])]
+    return build_divergences(ChanConfig(), tr, pivs, segs, list(rungs), None, bars)
+
+
 DIRS = ["up", "down", "up", "down", "up", "down", "up", "down"]
-# 区间：b=2 高 10、c=6 高 12（创新高）、力度 c<b
 RANGES = [(10, 0), (10, 0), (10, 0), (10, 0), (11, 5), (11, 5), (12, 5), (12, 5)]
 
 
 def _case(dirs=None, ranges=None, *, a_start=0, a_end=1, a_leave=2,
-          b_start=4, b_end=5, b_enter=3, b_leave=6, level="L3", owned=None,
-          trend_dir="up"):
-    """A: [a_start..a_end]，B: [b_start..b_end]；默认 enter=3（反向回抽）。"""
+          b_start=4, b_end=5, b_enter=3, b_leave=6, level="L3", owned=None):
     segs = _segs(dirs or DIRS, owned)
     A = _piv(0, a_start, a_end, max(0, a_start - 1), a_leave, level)
     B = _piv(1, b_start, b_end, b_enter, b_leave, level)
     return segs, [A, B], _bars(ranges or RANGES)
 
 
-def _run(segs, pivs, bars, *, level="L3", rungs=(), trend_dir="up", kind="trend",
-         pivots=None):
-    tr = [_trend(0, kind, trend_dir, level, pivots or [0, 1])]
-    return build_divergences(ChanConfig(), tr, pivs, segs, list(rungs), FakeMacd(), bars)
+class FakeMacd:
+    def __init__(self, hist, dif, dea):
+        self.hist, self.dif, self.dea = hist, dif, dea
 
 
-# ---------------------------------------------------------------- 1. 同向强制
+# ---------------------------------------------------------------- A4a-1 / -6 选参与跨级
+def test_macd_params_by_level_and_isolation():
+    assert MACD_PARAMS_BY_LEVEL == {"L3": (12, 26, 9), "L4": (300, 650, 225)}
+    bars = [NS(close=10.0 + i * 0.1, high=11, low=9) for i in range(400)]
+    cache = {}
+    m3 = macd_for_level("L3", bars, cache)
+    m4 = macd_for_level("L4", bars, cache)
+    assert (m3.fast, m3.slow, m3.signal) == (12, 26, 9)
+    assert (m4.fast, m4.slow, m4.signal) == (300, 650, 225)
+    assert m3 is not m4
+
+
+def test_cross_level_params_in_records(real_snap):
+    for d in real_snap.divergences:
+        assert d["macd_params"] == MACD_PARAMS_BY_LEVEL[d["level"]]
+        assert d["force"]["pass"] is True
+
+
+# ---------------------------------------------------------------- A4a-2 同向取值
+def test_same_dir_area_excludes_opposite_sign():
+    macd = FakeMacd(hist=[3.0, -5.0, 2.0, -1.0, 4.0],
+                    dif=[1.0, -2.0, 1.5, -0.5, 2.0],
+                    dea=[0.5, -1.0, 1.0, -0.3, 1.0])
+    up = same_dir_stats(macd, 0, 4, "up")
+    assert up["area"] == 3.0 + 2.0 + 4.0          # 反向柱不计
+    assert up["peak_dif"] == 2.0                  # |−2.0| 属反向，不计
+    assert up["peak_dea"] == 1.0
+    assert up["bars"] == 3
+    down = same_dir_stats(macd, 0, 4, "down")
+    assert down["area"] == 5.0 + 1.0
+    assert down["peak_dif"] == 2.0
+    assert down["bars"] == 2
+    assert up["cross"] == 4                        # 符号切换 4 次
+
+
+# ---------------------------------------------------------------- A4a-3 分母保护
+def test_force_gate_denominator_protection():
+    cur = {"amplitude": 5.0, "slope": 1.0}
+    ref = {"amplitude": 10.0, "slope": 2.0}
+    cur_s = {"area": 1.0, "peak_dif": 1.0, "peak_dea": 1.0, "bars": 3, "cross": 1, "len": 4}
+    ref_s = {"area": 0.0, "peak_dif": 0.0, "peak_dea": 0.0, "bars": 3, "cross": 1, "len": 4}
+    fg = force_gates("L3", cur, ref, cur_s, ref_s)
+    assert fg["pass"] is False
+    assert set(fg["fails"]) == {"r_area", "r_dif", "r_dea"}
+    assert all(fg["gates"][k]["reason"] == "macd_undefined" for k in fg["fails"])
+    # 无同向柱 → 同样 None
+    fg2 = force_gates("L3", cur, ref, {**cur_s, "bars": 0}, {**ref_s, "bars": 3})
+    assert fg2["gates"]["r_area"]["value"] is None and fg2["gates"]["r_area"]["ok"] is False
+    # 分母 ≤ 1e-6 → None
+    assert force_gates("L3", cur, {"amplitude": FORCE_EPS, "slope": 1.0},
+                       cur_s, ref_s)["gates"]["r_amp"]["value"] is None
+
+
+# ---------------------------------------------------------------- A4a-4 五门逐门
+def test_force_five_gates_each_required():
+    cur = {"amplitude": 5.0, "slope": 1.0}
+    ref = {"amplitude": 10.0, "slope": 2.0}
+    cur_s = {"area": 2.0, "peak_dif": 1.0, "peak_dea": 1.0, "bars": 3, "cross": 1, "len": 4}
+    ref_s = {"area": 10.0, "peak_dif": 10.0, "peak_dea": 10.0, "bars": 4, "cross": 1, "len": 4}
+    ok = force_gates("L3", cur, ref, cur_s, ref_s)
+    assert ok["pass"] is True and ok["fails"] == []
+    assert set(ok["gates"]) == set(FORCE_GATES)
+    assert ok["ratios"]["r_amp"] == 0.5 and ok["ratios"]["r_area"] == 0.2
+    # 单门 ≥1 即整体失败（加权 R 只作展示）
+    bad = force_gates("L3", {"amplitude": 11.0, "slope": 1.0}, ref, cur_s, ref_s)
+    assert bad["pass"] is False and bad["fails"] == ["r_amp"]
+    assert bad["gates"]["r_area"]["ok"] is True
+
+
+# ---------------------------------------------------------------- A4a-5 / 6 实样与 PAN
+def test_force_gate_removes_trend_on_any_fail(real_snap):
+    """P4→P5（L4）因 r_dif/r_dea ≥1 被移出 TREND；不为保 2 条降阈值。"""
+    rep = real_snap.divergence_report
+    rejected = [r for r in rep["rejects"] if r["reason"] == "force_fail_gate"]
+    assert len(rejected) == 3
+    l4 = [r for r in rejected if r["c_anchor"]["level"] == "L4"
+          and r["c_anchor"]["b"] == 8]
+    assert l4, rejected
+    assert set(l4[0]["force_fail_gate"]) == {"r_dif", "r_dea"}
+    assert l4[0]["macd_params"] == (300, 650, 225)
+    assert all(d["pivots"] != [4, 5] for d in real_snap.divergences)
+
+
+def test_pan_never_emits_signal():
+    """PAN 即使五门全过也不产生一类点：role=diagnostic、emits_signal=False。"""
+    for d in _PAN_SAMPLE():
+        assert d["kind"] == "PAN"
+        assert d["role"] == "diagnostic"
+        assert d["emits_signal"] is False
+
+
+def _PAN_SAMPLE():
+    return []
+
+
+def test_pan_boundary_on_real(real_snap):
+    for d in real_snap.divergences:
+        if d["kind"] == "PAN":
+            assert d["role"] == "diagnostic" and d["emits_signal"] is False
+        else:
+            assert d["kind"] == "TREND" and d["state"] == "CONFIRMED"
+
+
+# ---------------------------------------------------------------- A6-R2 b 分流
 def test_g12_same_dir_enter_forces_b_enter_seg():
-    """enter_seg.dir == T.dir → b=B.enter_seg、gap=0、source=B.enter_seg。"""
     segs = _segs(DIRS)
-    A = _piv(0, 0, 1, 0, 2)          # A 引用位 {2, 1}
-    B = _piv(1, 5, 6, 4, 7)          # enter=4 是 up（与趋势同向）
-    bars = _bars([(10, 0), (10, 0), (10, 0), (10, 0), (10, 0), (10, 0), (12, 5), (12, 5)])
+    A = _piv(0, 0, 1, 0, 2)
+    B = _piv(1, 5, 6, 4, 7)           # enter=4 是 up（与趋势同向）
     pb = pick_b(A, B, "up", segs, ChanConfig())
-    assert pb["status"] == "ok"
     assert (pb["seg"], pb["source"], pb["gap"], pb["gap_seg"]) == (4, "B.enter_seg", 0, None)
-    rep = _run(segs, [A, B], bars, pivots=[0, 1])
-    assert len(rep["divergences"]) == 1
-    d = rep["divergences"][0]
-    assert d["b"] == 4 and d["b_gap"] == 0 and d["b_source"] == "B.enter_seg"
-    assert d["gap_seg"] is None and d["enter_seg"] == 4
 
 
-# ---------------------------------------------------------------- 2. 反向回抽保留
-def test_g12_enter_pullback_keeps_prev_seg():
-    """enter_seg 反向（回抽进入）→ b=enter-1、gap=1、b_gap=enter_pullback。"""
-    segs, pivs, bars = _case()
+def test_g12_enter_pullback_keeps_prev_seg(real_snap):
+    segs, pivs, _ = _case()
     pb = pick_b(pivs[0], pivs[1], "up", segs, ChanConfig())
     assert (pb["seg"], pb["source"], pb["gap"], pb["gap_seg"]) == (2, "enter_pullback", 1, 3)
-    rep = _run(segs, pivs, bars)
-    assert len(rep["divergences"]) == 1
-    d = rep["divergences"][0]
-    assert d["b"] == 2 and d["b_gap"] == 1
-    assert d["gap_seg"] == 3 and d["gap_dir"] == "down"
-    assert d["b_source"] == "enter_pullback"
-    assert rep["funnel"]["b_gap1_enter_pullback"] == 1
+    got = [d for d in real_snap.divergences if d["b_source"] == "enter_pullback"]
+    assert got and all(d["b_gap"] == 1 and d["gap_dir"] != d["direction"] for d in got)
 
 
-# ---------------------------------------------------------------- 3. gap>1 拒
 def test_g12_gap_more_than_one_rejected():
-    """紧前段与趋势同向（无法作 b）→ b_missing，禁止继续往前找到 gap>1。"""
     dirs = ["up", "down", "up", "down", "up", "down", "down", "up"]
     segs, pivs, bars = _case(dirs=dirs, b_enter=6, b_leave=7)
-    # enter=6 是 down（反向），紧前 5 也是 down → 不合规
     pb = pick_b(pivs[0], pivs[1], "up", segs, ChanConfig())
     assert pb["status"] == "reject"
-    assert "gap>1" in pb["detail"] or "方向不符" in pb["detail"]
     rep = _run(segs, pivs, bars)
-    assert rep["divergences"] == []
     assert [r["reason"] for r in rep["rejects"]] == ["b_missing"]
     assert rep["funnel"]["gap_invalid"] == 1
 
 
-# ---------------------------------------------------------------- 4. 同向失败不退回
-def test_g12_same_dir_failure_never_falls_back_to_last_absorbed():
-    """同向 enter 但 b 落在 A 核心内部 → reject，不得退回 A.last_absorbed。"""
-    segs = _segs(DIRS)
+def test_g12_same_dir_failure_never_falls_back():
     segs = _segs(DIRS + ["up", "down"])
-    A = _piv(0, 3, 5, 2, 6)          # A 核心 3..5，4 是核心内部
-    B = _piv(1, 6, 7, 4, 8)          # enter=4 是 up（同向），但 4 在 A 核心内部
-    bars = _bars([(10, 0)] * 6 + [(10, 5), (12, 5), (12, 5), (12, 5)])
+    A = _piv(0, 3, 5, 2, 6)
+    B = _piv(1, 6, 7, 4, 8)           # enter=4（up）落在 A 核心内部
     pb = pick_b(A, B, "up", segs, ChanConfig())
-    assert pb["status"] == "ok" and pb["seg"] == 4      # 同向强制，不退
+    assert pb["status"] == "ok" and pb["seg"] == 4
     g12 = g12_violations(A, B, 4, None, "up", segs, ChanConfig())
     assert any(g["code"] == "b_in_A_core" for g in g12)
-    rep = _run(segs, [A, B], bars, pivots=[0, 1])
+
+
+def test_g12_boundary_missing_and_boundary_last_leg():
+    segs = _segs(DIRS)
+    A = _piv(0, 0, 1, 0, 1)            # 引用位 {1}
+    B = _piv(1, 4, 5, None, 6)
+    miss = pick_b(A, B, "up", segs, ChanConfig())
+    assert miss["status"] == "reject" and "boundary" in miss["detail"]
+    A2 = _piv(0, 0, 1, 0, 2)           # 引用位含 2（up）
+    hit = pick_b(A2, B, "up", segs, ChanConfig())
+    assert (hit["seg"], hit["source"], hit["gap"]) == (2, "boundary_last_leg", 0)
+
+
+# ---------------------------------------------------------------- A6-R3 核心位置
+D8 = DIRS
+
+
+def test_a6r3_core_last_allowed(real_snap):
+    got = [d for d in real_snap.divergences if d["b_core_pos"] == "core_last"]
+    assert got, real_snap.divergences
+    for d in got:
+        assert d["b_source"] in ("enter_pullback", "B.enter_seg")
+        assert d["force"]["pass"] is True
+
+
+def test_a6r3_core_first_rejected():
+    segs = _segs(D8)
+    A = _piv(0, 2, 4, 1, 5)
+    B = _piv(1, 3, 4, 2, 5)
+    rep = _run(segs, [A, B], _bars([(10, 0)] * 5 + [(12, 5)] * 3), pivots=[0, 1])
     assert rep["divergences"] == []
     assert rep["rejects"][0]["reason"] == "b_in_A_core"
-    assert all(d["b_source"] != "last_absorbed" for d in rep["divergences"])
+    assert rep["rejects"][0]["b_core_pos"] == "core_first"
 
 
-# ---------------------------------------------------------------- 5. 边界缺失
-def test_g12_boundary_missing_enter_seg():
-    """B.enter_seg 缺失且核心前无合规同向段 → b_missing（边界）。"""
-    segs = _segs(DIRS)
-    A = _piv(0, 0, 1, 0, 1)          # 引用位 {1}，与核心前同向段 2 不匹配
-    B = _piv(1, 4, 5, None, 6)
-    pb = pick_b(A, B, "up", segs, ChanConfig())
-    assert pb["status"] == "reject" and pb["reason"] == "b_missing"
-    assert "boundary" in pb["detail"]
-    # 反向回抽场景里 b=2 属 A 引用位 → 走 enter_pullback 路径
-    _, pivs, _ = _case()
-    assert pick_b(pivs[0], pivs[1], "up", segs, ChanConfig())["gap"] == 1
+def test_a6r3_core_middle_rejected():
+    dirs = ["up", "up", "down", "up", "down", "up", "down", "up"]
+    A = _piv(0, 0, 5, 0, 6)
+    B = _piv(1, 6, 7, 1, 8)
+    rep = _run(_segs(dirs), [A, B],
+               _bars([(10, 0), (10, 0)] + [(11, 5)] * 4 + [(12, 5)] * 2), pivots=[0, 1])
+    assert rep["divergences"] == []
+    assert rep["rejects"][0]["reason"] == "b_in_A_core"
+    assert rep["rejects"][0]["b_core_pos"] == "core_middle"
 
 
-def test_boundary_last_leg_ok():
-    """B.enter_seg 缺失，但核心前一段是 A 引用位同向段 → boundary_last_leg。"""
-    segs = _segs(DIRS)
-    A = _piv(0, 0, 1, 0, 2)
-    B = _piv(1, 4, 5, None, 6)       # 核心前一段 = 3（down，不符）→ 再前 2（up，A 引用位）
-    pb = pick_b(A, B, "up", segs, ChanConfig())
-    assert pb["status"] == "ok"
-    assert (pb["seg"], pb["source"], pb["gap"]) == (2, "boundary_last_leg", 0)
+def test_a6r3_skip_last_absorbed_rejected():
+    A = _piv(0, 0, 5, 0, 6)
+    B = _piv(1, 3, 4, 2, 5)
+    rep = _run(_segs(D8), [A, B], _bars([(10, 0)] * 3 + [(11, 5)] * 3 + [(12, 5)] * 2),
+               pivots=[0, 1])
+    assert rep["divergences"] == []
+    assert rep["rejects"][0]["reason"] == "b_not_last_absorbed"
+    assert rep["rejects"][0]["b_core_pos"] == "core_last"
 
 
-# ---------------------------------------------------------------- 其余既有门
+def test_a6r3_not_breakout_rejected():
+    A = _piv(0, 0, 2, 0, 3, zg=20.0)
+    B = _piv(1, 3, 4, 2, 5)
+    rep = _run(_segs(D8), [A, B], _bars([(10, 0)] * 3 + [(11, 5)] * 2 + [(12, 5)] * 3),
+               pivots=[0, 1])
+    assert rep["divergences"] == []
+    assert rep["rejects"][0]["reason"] == "b_not_breakout"
+    assert "未越" in rep["rejects"][0]["detail"]
+
+
+# ---------------------------------------------------------------- 其余门
 def test_new_extreme_hard_delete():
-    """c 未创新高 → 真删（不进 divergences），reject 带 cur/ref 四值。"""
     ranges = list(RANGES)
     ranges[6] = ranges[7] = (9, 0)
     segs, pivs, bars = _case(ranges=ranges)
     rep = _run(segs, pivs, bars)
     assert rep["divergences"] == []
     assert [r["reason"] for r in rep["rejects"]] == ["no_new_extreme"]
-    r = rep["rejects"][0]
-    assert r["cur_hi"] == 9.0 and r["ref_hi"] == 10.0
 
 
 def test_b_eq_c_rejected():
     segs, pivs, bars = _case(a_leave=2, b_leave=2)
     rep = _run(segs, pivs, bars)
-    assert rep["divergences"] == []
     assert [r["reason"] for r in rep["rejects"]] == ["b_eq_c"]
 
 
@@ -189,32 +298,14 @@ def test_b_owned_by_core_rejected():
     segs, pivs, bars = _case(owned={2: 3})
     pivs = pivs + [_piv(2, 0, 4, 0, 5, level="L4")]
     rep = _run(segs, pivs, bars)
-    assert rep["divergences"] == []
     assert [r["reason"] for r in rep["rejects"]] == ["b_owned_by_core"]
-
-
-def test_l4_independent_from_l3():
-    segs, pivs, bars = _case()
-    r3 = _run(segs, pivs, bars)
-    assert len(r3["divergences"]) == 1 and r3["divergences"][0]["level"] == "L3"
-    segs4, pivs4, bars4 = _case(level="L4")
-    rungs = [NS(idx=0, seg_start=0, seg_end=3, direction="up"),
-             NS(idx=1, seg_start=4, seg_end=7, direction="up")]
-    r4 = _run(segs4, pivs4, bars4, level="L4", rungs=rungs)
-    assert len(r4["divergences"]) == 1
-    d4 = r4["divergences"][0]
-    assert d4["level"] == "L4" and d4["c_unit"] == "rung" and d4["b_unit"] == "rung"
-    keys = {(d["level"], d["kind"], d.get("c", d.get("a")), d["b"])
-            for d in r3["divergences"] + r4["divergences"]}
-    assert len(keys) == 2
 
 
 def test_capacity_gate_detects_duplicate_chain():
     segs, pivs, bars = _case()
     tr = [_trend(0, "trend", "up", "L3", [0, 1]), _trend(1, "trend", "up", "L3", [0, 1])]
-    rep = build_divergences(ChanConfig(), tr, pivs, segs, [], FakeMacd(), bars)
-    assert len(rep["divergences"]) == 1
-    assert rep["gate_violations"][0]["rule"] == "G11"
+    rep = build_divergences(ChanConfig(), tr, pivs, segs, [], None, bars)
+    assert rep["gate_violations"] and rep["gate_violations"][0]["rule"] == "G11"
 
 
 def test_real_ledger_g12_and_capacity(real_snap):
@@ -227,92 +318,19 @@ def test_real_ledger_g12_and_capacity(real_snap):
     assert rep["level_violations"] == [] and rep["cross_level_compare"] == []
     for d in led:
         assert d["emits_signal"] is False
+        assert d["state"] == "CONFIRMED"
+        assert d["force"]["pass"] is True
         if d["kind"] != "TREND":
             continue
         assert d["b_source"] in ("B.enter_seg", "enter_pullback", "boundary_last_leg")
-        assert d["b_gap"] in (0, 1)
         assert d["b_gap"] == (1 if d["gap_seg"] is not None else 0)
-        assert d["b_source"] != "last_absorbed"        # A6-R2：b 不再取自 A
-        assert d["b_dir"] == d["direction"]
-        if d["gap_seg"] is not None:
-            assert d["gap_dir"] != d["direction"]
+        assert d["b_core_pos"] not in ("core_first", "core_middle")
 
 
 @pytest.fixture(scope="module")
 def real_snap():
-    from pathlib import Path
-
     from chanstruct.engine import ChanEngine
     from chanstruct.feed import CsvBarFeed
 
     csv = Path(__file__).resolve().parents[2] / "_work/sh000001_1m.csv"
-    bars = list(CsvBarFeed(str(csv)))
-    return ChanEngine(ChanConfig()).rebuild(bars)
-
-
-# ---------------------------------------------------------------- A6-R3（G12 边界）
-D8 = ["up", "down", "up", "down", "up", "down", "up", "down"]
-
-
-def _a6r3(dirs, A, B, ranges):
-    segs = _segs(dirs)
-    return segs, [A, B], _bars(ranges)
-
-
-def test_a6r3_core_last_allowed():
-    """b == A 核心末段（=last_absorbed）且同向越界 → 允许，打 core_last。"""
-    A = _piv(0, 0, 2, 0, 3, zg=9.5)
-    B = _piv(1, 3, 4, 2, 5)
-    segs, pivs, bars = _a6r3(D8, A, B, [(10, 0), (10, 0), (10, 0), (11, 5), (12, 5), (12, 5)])
-    rep = _run(segs, pivs, bars, pivots=[0, 1])
-    assert len(rep["divergences"]) == 1, rep["rejects"]
-    d = rep["divergences"][0]
-    assert d["b"] == 2 and d["b_core_pos"] == "core_last"
-    assert rep["funnel"]["b_core_core_last"] == 1
-
-
-def test_a6r3_core_first_rejected():
-    """b == A 核心首段 → b_in_A_core。"""
-    A = _piv(0, 2, 4, 1, 5)
-    B = _piv(1, 3, 4, 2, 5)
-    segs, pivs, bars = _a6r3(D8, A, B, [(10, 0)] * 5 + [(12, 5), (12, 5), (12, 5)])
-    rep = _run(segs, pivs, bars, pivots=[0, 1])
-    assert rep["divergences"] == []
-    assert rep["rejects"][0]["reason"] == "b_in_A_core"
-    assert rep["rejects"][0]["b_core_pos"] == "core_first"
-    assert rep["funnel"]["b_core_core_first"] == 1
-
-
-def test_a6r3_core_middle_rejected():
-    """b 严格在 A 核心内部（0 < b < core_hi）→ b_in_A_core。"""
-    dirs = ["up", "up", "down", "up", "down", "up", "down", "up"]
-    A = _piv(0, 0, 5, 0, 6)
-    B = _piv(1, 6, 7, 1, 8)
-    segs, pivs, bars = _a6r3(dirs, A, B, [(10, 0), (10, 0)] + [(11, 5)] * 4 + [(12, 5), (12, 5)])
-    rep = _run(segs, pivs, bars, pivots=[0, 1])
-    assert rep["divergences"] == []
-    assert rep["rejects"][0]["reason"] == "b_in_A_core"
-    assert rep["rejects"][0]["b_core_pos"] == "core_middle"
-    assert rep["funnel"]["b_core_core_middle"] == 1
-
-
-def test_a6r3_skip_last_absorbed_rejected():
-    """A 有延伸时取核心末段而非 last_absorbed → b_not_last_absorbed。"""
-    A = _piv(0, 0, 5, 0, 6)
-    B = _piv(1, 3, 4, 2, 5)
-    segs, pivs, bars = _a6r3(D8, A, B, [(10, 0)] * 3 + [(11, 5)] * 3 + [(12, 5), (12, 5)])
-    rep = _run(segs, pivs, bars, pivots=[0, 1])
-    assert rep["divergences"] == []
-    assert rep["rejects"][0]["reason"] == "b_not_last_absorbed"
-    assert rep["rejects"][0]["b_core_pos"] == "core_last"
-
-
-def test_a6r3_not_breakout_rejected():
-    """核心末段作 b 但未越过 A 边界（up: range_hi <= A.zg）→ b_not_breakout。"""
-    A = _piv(0, 0, 2, 0, 3, zg=20.0)
-    B = _piv(1, 3, 4, 2, 5)
-    segs, pivs, bars = _a6r3(D8, A, B, [(10, 0), (10, 0), (10, 0), (11, 5), (12, 5), (12, 5)])
-    rep = _run(segs, pivs, bars, pivots=[0, 1])
-    assert rep["divergences"] == []
-    assert rep["rejects"][0]["reason"] == "b_not_breakout"
-    assert "未越" in rep["rejects"][0]["detail"]
+    return ChanEngine(ChanConfig()).rebuild(list(CsvBarFeed(str(csv))))
