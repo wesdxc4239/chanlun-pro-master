@@ -386,12 +386,13 @@ check("CHK-062", 'p0["seg_start"] < rs[0]["seg_end"] < p0["seg_end"]' not in tes
 # ============================================================ F. A1 / A2（2026-12-28）
 up_centers = [p for p in pivs if p.level_up]
 check("CHK-063",
-      len(up_centers) == 7 and all(
+      len(up_centers) == 10 and all(
           p.seg_count >= 9 and p.level == "L4" and p.upgraded_from == "L3"
           and p.upgrade_rule == "seg_count>=9" for p in up_centers),
-      "A1：seg_count>=9 的线段中枢升级 L4（单个对象，共 7 个）",
+      "A1：任何中枢 seg_count>=9 都升级 L4（单对象，共 10 个）",
       f"upgraded={[(p.idx + 1, p.seg_count) for p in up_centers]}",
-      "升级不改 ZG/ZD 公式；只在原对象上改 level，不复制、不重复计数")
+      "REBASELINE A1-1.4-20261229：统一升级，含段内重建的 P44/P49/P58；"
+      "只改 level/归属，id 与四值不变")
 g4 = snap.cross_rung_violations
 check("CHK-064",
       len(g4) == 0,

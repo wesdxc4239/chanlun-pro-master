@@ -15,7 +15,7 @@ import dataclasses
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .config import ChanConfig
-from .pivot import PivotBuilder
+from .pivot import PivotBuilder, refresh_upgrade
 from .types import Bar, Pivot, Rung, Segment
 
 
@@ -66,6 +66,7 @@ def rebuild_centers_by_rung(
     落在升级中枢范围内的段内中枢标 sub_of_center，不计数。
     """
     upgrades = [p for p in originals if p.level_up]
+    upgrade_keys = {_key(u) for u in upgrades}
     orig_by_key: Dict[Tuple, Pivot] = {}
     for p in originals:
         if not p.level_up:
@@ -84,38 +85,30 @@ def rebuild_centers_by_rung(
             _shift(p, lo)
             if p.seg_start < r.seg_start or p.seg_end > r.seg_end:
                 continue                      # 核心+延伸必须 ⊆ rung；enter 可在外
+            if _key(p) in upgrade_keys:
+                continue                      # 与升级中枢完全同一对象：不重复造
             p.evidence["config_hash"] = cfg.hash
             p.evidence["level_source"] = "L2"
             p.evidence["rung"] = r.idx
-            # 1.4：升级只认全序列上的 7 个中枢；段内重建结果一律 L3。
-            # 若段内重建出现 seg_count>=9，只记候选（upgrade_candidate），不自动升级，
-            # 否则会与“核心+延伸 ⊆ rung”及“升级必然跨两段”冲突。
-            closed = p.evidence.get("close_seg")
-            end = closed if closed is not None else p.seg_end
-            p.seg_count = end - p.seg_start + 1
-            p.level = "L3"
-            p.level_up = False
-            p.upgraded_from = None
-            p.upgrade_rule = None
-            if p.seg_count >= 9:
-                p.evidence["upgrade_candidate"] = "seg_count>=9"
-            holder = next((u for u in upgrades
-                           if p.seg_start >= u.seg_start and p.seg_end <= u.seg_end), None)
-            p.sub_of_center = (holder.idx + 1) if holder is not None else None
+            # 1.4 统一规则：任何线段中枢 seg_count>=9 都升 L4（含段内重建出来的），
+            # 只改级别/归属，不改 id 与四值。
+            refresh_upgrade(p)
+            p.sub_of_center = None
             kept.append(p)
         locals_.extend(kept)
-        counted = [p for p in kept if p.sub_of_center is None]
-        diag[r.idx] = {
-            "center_count": len(counted),
-            "sub_centers": [p for p in kept if p.sub_of_center is not None],
-            "centers": kept,
-        }
 
-    # ---------------- id 分配 ----------------
+    # ---------------- id 分配（沿用 1B-2 编号，升级不改 id） ----------------
+    # 1B-2 的编号顺序：先分“旧升级范围内之外”的段内中枢，再分其子段。
+    # 这里用旧升级集合复现同一顺序，保证统一升级后 P44/P49/P58 的 id 不变。
+    legacy_sub = {}
+    for p in locals_:
+        legacy_sub[id(p)] = next(
+            (u for u in upgrades
+             if p.seg_start >= u.seg_start and p.seg_end <= u.seg_end), None)
     next_id = max((p.idx for p in originals), default=-1) + 1
-    counted_all = sorted((p for p in locals_ if p.sub_of_center is None),
-                         key=lambda p: (p.seg_start, p.seg_end))
-    for p in counted_all:
+    used_orig: set = set(p.idx for p in upgrades)
+    for p in sorted((x for x in locals_ if legacy_sub[id(x)] is None),
+                    key=lambda p: (p.seg_start, p.seg_end)):
         key = _key(p)
         old = orig_by_key.get(key)
         if old is not None and old.idx not in used_orig:
@@ -124,10 +117,28 @@ def rebuild_centers_by_rung(
         else:
             p.idx = next_id
             next_id += 1
-    for p in sorted((x for x in locals_ if x.sub_of_center is not None),
+    for p in sorted((x for x in locals_ if legacy_sub[id(x)] is not None),
                     key=lambda p: (p.seg_start, p.seg_end)):
         p.idx = next_id
         next_id += 1
+
+    # ---------------- 归属：非升级中枢若整段落在升级中枢内，标 sub ----------------
+    upgrades_all = list(upgrades) + [p for p in locals_ if p.level_up]
+    for p in locals_:
+        if p.level_up:
+            p.sub_of_center = None
+            continue
+        holder = next((u for u in upgrades_all
+                       if p.seg_start >= u.seg_start and p.seg_end <= u.seg_end), None)
+        p.sub_of_center = (holder.idx + 1) if holder is not None else None
+
+    for r in rungs:
+        kept = [p for p in locals_ if p.evidence.get("rung") == r.idx]
+        diag[r.idx] = {
+            "center_count": sum(1 for p in kept if p.sub_of_center is None),
+            "sub_centers": [p for p in kept if p.sub_of_center is not None],
+            "centers": kept,
+        }
 
     # ---------------- rung 诊断 ----------------
     apply_rung_diag(rungs, diag, segments)

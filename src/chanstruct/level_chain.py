@@ -166,14 +166,7 @@ def apply_center_layout(pivots: Sequence[Any], rungs: Sequence[Any]) -> List[Dic
                 if r.idx in spans:
                     ov = min(r.seg_end, leave) - max(r.seg_start, enter) + 1
                     covered.setdefault(r.idx, []).append((ov, p.idx + 1))
-        if inside and upgraded:
-            violations.append({
-                "rule": "G4", "center": p.idx + 1,
-                "seg_count": int(getattr(p, "seg_count", 0)),
-                "level_up": True, "spans_rungs": spans,
-                "reason": "已升级中枢只落在一个走势段内",
-            })
-        elif not inside and not upgraded:
+        if not inside and not upgraded:
             violations.append({
                 "rule": "G4", "center": p.idx + 1,
                 "seg_count": int(getattr(p, "seg_count", 0)),

@@ -32,7 +32,7 @@
 [FAIL] CHK-047  按口径 D4（ZD/ZG 分离）至少形成 1 条多中枢趋势 | ZD/ZG sep={'down': 12, 'up': 14, 'overlap': 18} but trends: engine multi-center=0/total26, v9 relation={'expand_down': 11, 'expand_up': 14, 'overlap': 18, 'trend_down': 1} | engine trend._bands_overlap 与 v9 center_relation 都用 [DD,GG] 判分离；D4 要求 [ZD,ZG]；26 个中枢被压成 26 条单中枢盘整
 [FAIL] CHK-050  信号对象含 state / invalidated_at / 失效价 | signal fields=['bar_index', 'born_at', 'confidence', 'confirmed_at', 'direction', 'dt', 'evidence', 'kind', 'level', 'price', 'symbol', 'tentative'] | Signal 只有 kind/price/bar/confidence/evidence；无状态机
 [FAIL] CHK-051  系统快照/API 提供 as_of/cursor 时点快照 | snapshot keys=['symbol', 'level', 'config_hash', 'bar_count', 'last_dt', 'merged', 'fractals', 'bis', 'segments', 'pivots', 'rungs', 'upper', 'cross_rung_violations', 'trends', 'divergences', 'signals', 'gaps', 'bars'] | Engine 只有 rebuild 全量快照；无 stateAt(cursor)；回放只能外包，demo 自写 conclusionAt 导致泄漏未来
-[FAIL] CHK-052  load_state 使用 state['snapshot']（或增量事件）恢复，不重放全量 bars | state=22.7MB bars=16320 load=0.63s uses_state_snapshot=False | state_dict 同时存 bars+snapshot；load_state 逐根 update 重放，snapshot 字段只序列化不被消费
+[FAIL] CHK-052  load_state 使用 state['snapshot']（或增量事件）恢复，不重放全量 bars | state=22.7MB bars=16320 load=0.64s uses_state_snapshot=False | state_dict 同时存 bars+snapshot；load_state 逐根 update 重放，snapshot 字段只序列化不被消费
 [FAIL] CHK-053  生产链路调用 assert_level_contract（级别契约门） | call_sites=[] | v9 级别断言只在 tests/test_divergence_v9.py 中调用，引擎/构建路径从不执行
 [FAIL] CHK-054  不变量结果必须由实算得出 | level_chain 硬编码 'ok': True 次数=4 | build_level_chain 返回的 invariants 全部写死 ok=True；校验失败的 raise 与返回值无关
 [PASS] CHK-055  仓库内含 demo 构建脚本（build_demo.py） | found=['demo/build_demo.py'] | zip 交付只有 html+json；demo 由外部未入库脚本生成，无法审计/复跑/回归
@@ -43,7 +43,7 @@
 [FAIL] CHK-060  PivotBuilder 允许零宽中枢 zd<=zg（口径 §5.1） | rejects_equal=True | pivot.py L228 用 zg > zd 成立，ZD==ZG 会被跳过（一字板/连续跳空场景丢中枢）
 [PASS] CHK-061  rungs._normalize 的强制覆盖/同向合并写入 audit_events | has_forced_flag=True has_audit_events=True | _normalize L318-321 直接改 start/i0/direction（按净价重算方向），静默覆盖特征序列结果，无事件可追溯
 [FAIL] CHK-062  回归基线不锁定「中枢横跨走势段」旧方言 | test_rungs locks cross-rung=True | tests/test_rungs.py L95-96 把跨段中枢写成断言；修 CHK-030 时该测试必然失败，需随口径重定基线
-[PASS] CHK-063  A1：seg_count>=9 的线段中枢升级 L4（单个对象，共 7 个） | upgraded=[(4, 15), (5, 12), (7, 13), (20, 18), (23, 10), (24, 12), (26, 9)] | 升级不改 ZG/ZD 公式；只在原对象上改 level，不复制、不重复计数
+[PASS] CHK-063  A1：任何中枢 seg_count>=9 都升级 L4（单对象，共 10 个） | upgraded=[(4, 15), (49, 11), (5, 12), (7, 13), (44, 9), (20, 18), (23, 10), (24, 12), (58, 9), (26, 9)] | REBASELINE A1-1.4-20261229：统一升级，含段内重建的 P44/P49/P58；只改 level/归属，id 与四值不变
 [PASS] CHK-064  A1/G4：按段内重建后 cross_rung_violations = 0 | violations=0 centers=[] | REBASELINE A1-1.4-20261229：16 个未升级跨段按 rung 切片重建；7 个升级中枢保持单对象；rung1 记 sample_start 不计数
 [PASS] CHK-065  A2：全部中枢判定价源 = range（原始K high/low） | bases=['range'] | struct_hi/lo 仅锚点/方向/展示；同一判定两端必须同为 range
 

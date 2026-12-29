@@ -21,10 +21,11 @@ from chanstruct.pivot import PivotBuilder, center_level
 
 ROOT = Path(__file__).resolve().parents[2]
 
-UPGRADES = {4: 15, 5: 12, 7: 13, 20: 18, 23: 10, 24: 12, 26: 9}
-COUNTED = 33          # 7 升级 + 26 段内重建 L3
-L3_COUNT, L4_COUNT = 26, 7
-SUB_CENTERS = 12      # 落在升级中枢范围内、标记不计数
+UPGRADES = {4: 15, 5: 12, 7: 13, 20: 18, 23: 10, 24: 12, 26: 9,
+            44: 9, 49: 11, 58: 9}
+COUNTED = 35          # 10 升级 + 25 段内重建 L3
+L3_COUNT, L4_COUNT = 25, 10
+SUB_CENTERS = 10      # 落在升级中枢范围内、标记不计数
 
 
 @lru_cache(maxsize=None)
@@ -50,6 +51,14 @@ def test_upgrades_stay_single_object():
     assert len(eng.pivots.pivots) - len(counted) == SUB_CENTERS
     assert all(p.upgraded_from == "L3" and p.upgrade_rule == "seg_count>=9"
                for p in counted if p.level_up)
+    # 统一升级只改级别/归属，id 与四值不变（P44/P49/P58 为 1B-2 的段内中枢）
+    frozen = {44: (4007.19, 3997.67, 4024.94, 3938.23),
+              49: (3870.27, 3863.37, 3899.96, 3838.65),
+              58: (3881.93, 3873.01, 3890.72, 3816.58)}
+    for cid, vals in frozen.items():
+        p = next(x for x in eng.pivots.pivots if x.idx + 1 == cid)
+        assert p.level == "L4" and p.sub_of_center is None
+        assert (round(p.zg, 2), round(p.zd, 2), round(p.gg, 2), round(p.dd, 2)) == vals
 
 
 def test_g4_zero_and_sub_of_center():
