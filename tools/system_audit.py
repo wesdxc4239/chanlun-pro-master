@@ -480,6 +480,20 @@ check("CHK-071", not cover_bad and len(covered_rungs) == 12,
       "P-1：covered_by 只指向真实占用本段线段的 L4，覆盖 rung 12 条",
       f"covered={covered_rungs} bad={cover_bad[:5]}",
       "REBASELINE PR1.5-1B-6：不变量改为 center_count>=1 OR covered_by 非空 OR 边界")
+g8 = snap.ref_owned_violations
+check("CHK-073", len(g8) == 0 and snap.ref_owned_count >= 3,
+      "G8（R-REF）：封口/进入/离开段只读引用，owner 与全局 owned_by 一致",
+      f"ref_owned_violations={len(g8)} ref_owned_count={snap.ref_owned_count} {g8[:2]}",
+      "REBASELINE PR1.5-1B-7-20261229：引用不进 seg_count/GG/DD，不写 owned_by，不产生 dedupe 事件")
+seal_refs = [p for p in pivs if p.evidence.get("seal_seg_owner")]
+check("CHK-074", len([p for p in pivs if p.evidence.get("third_point")]) == 24
+      and len(seal_refs) == 3 and all(
+          (p.evidence.get("third_point") or {}).get("seg") + 1 == p.evidence["seal_seg_owner"]["seg"]
+          for p in seal_refs),
+      "R-REF：seal_seg_owner 字段扫描（3 个）逐个确认三类点；全账本三类点 24",
+      f"tp={len([p for p in pivs if p.evidence.get('third_point')])} "
+      f"seal_owners={[(p.idx + 1, p.evidence['seal_seg_owner']['seg']) for p in seal_refs]}",
+      "REBASELINE PR1.5-1B-7：P22 sell3@153 恢复（段属 P23）；P33/P4 同型确认")
 check("CHK-072", snap.signature_groups == [],
       "P-3：按 (round(zg,2), round(zd,2)) 分组后无重复签名",
       f"signature_groups_duplicated={len(snap.signature_groups)} "

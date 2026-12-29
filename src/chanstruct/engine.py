@@ -17,8 +17,8 @@ from .fractal import FractalDetector, detect_fractals
 from .gates import AuditLog
 from .inclusion import InclusionProcessor, process_inclusion_batch
 from .level_chain import (apply_center_layout, assert_no_l3_l4_overlap,
-                          assert_no_same_level_overlap, build_upper,
-                          signature_groups)
+                          assert_no_ref_owned_violation, assert_no_same_level_overlap,
+                          build_upper, signature_groups)
 from .rung_centers import (DEDUPE_REMOVED, apply_rung_diag,
                            rebuild_centers_by_rung)
 from .macd import Macd
@@ -222,6 +222,13 @@ class ChanEngine:
         # G7（P-2）：L3 与 L4 线段区间不得相交，L3 不得吸收 owned 段，违反即阻断。
         self.l3_l4_overlap_violations = assert_no_l3_l4_overlap(
             self.pivots.pivots, segs, self.audit)
+        # G8（R-REF）：封口/进入/离开段只读引用，不得写 owned_by、不得进 seg_count。
+        self.ref_owned_violations = assert_no_ref_owned_violation(
+            self.pivots.pivots, segs, self.bars, self.audit)
+        self.ref_owned_count = sum(
+            1 for p in self.pivots.pivots
+            for k in ("enter_seg_owner", "depart_seg_owner", "seal_seg_owner")
+            if p.evidence.get(k) is not None)
         # P-3：同签名（ZG/ZD 相同）分组复核。
         self.signature_groups = signature_groups(self.pivots.pivots)
         # 中枢账本已按段内重建：趋势/背驰必须用最终中枢重算，避免引用旧 id。
@@ -252,6 +259,8 @@ class ChanEngine:
             cross_rung_violations=list(self.cross_rung_violations),
             same_level_overlap_violations=list(self.same_level_overlap_violations),
             l3_l4_overlap_violations=list(self.l3_l4_overlap_violations),
+            ref_owned_violations=list(self.ref_owned_violations),
+            ref_owned_count=self.ref_owned_count,
             signature_groups=list(self.signature_groups),
             dedupe_events=list(self.dedupe_events),
             trends=[t.to_dict() for t in self.trends],

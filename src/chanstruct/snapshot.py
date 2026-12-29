@@ -30,6 +30,8 @@ class StructureSnapshot:
     cross_rung_violations: List[Dict[str, Any]] = field(default_factory=list)
     same_level_overlap_violations: List[Dict[str, Any]] = field(default_factory=list)
     l3_l4_overlap_violations: List[Dict[str, Any]] = field(default_factory=list)
+    ref_owned_violations: List[Dict[str, Any]] = field(default_factory=list)
+    ref_owned_count: int = 0
     signature_groups: List[Dict[str, Any]] = field(default_factory=list)
     dedupe_events: List[Dict[str, Any]] = field(default_factory=list)
     trends: List[Dict[str, Any]] = field(default_factory=list)
@@ -55,6 +57,8 @@ class StructureSnapshot:
             "cross_rung_violations": self.cross_rung_violations,
             "same_level_overlap_violations": self.same_level_overlap_violations,
             "l3_l4_overlap_violations": self.l3_l4_overlap_violations,
+            "ref_owned_violations": self.ref_owned_violations,
+            "ref_owned_count": self.ref_owned_count,
             "signature_groups": self.signature_groups,
             "dedupe_events": self.dedupe_events,
             "trends": self.trends,

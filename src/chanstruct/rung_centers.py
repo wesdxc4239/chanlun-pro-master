@@ -222,6 +222,72 @@ def _phantom_core_shifts(cfg2: ChanConfig, bars: Optional[Sequence[Bar]],
     return out
 
 
+def _tag_refs(p: Pivot, segments: Sequence[Segment], owned: Dict[int, int]) -> None:
+    """R-REF：enter/depart/seal 只做**只读引用**，若引用段属于某个 L4 就记 owner。
+
+    引用段不写 `owned_by`、不进 seg_span/seg_count/GG/DD，也不产生 dedupe 事件。
+    """
+    for k in ("enter_seg_owner", "depart_seg_owner", "seal_seg_owner"):
+        p.evidence.pop(k, None)
+
+    def _ref(i: Optional[int]) -> Optional[Dict[str, Any]]:
+        if i is None:
+            return None
+        o = owned.get(i)
+        if o is None:
+            return None
+        return {"seg": i + 1, "center_id": o, "level": "L4"}
+
+    if p.enter_seg is not None:
+        r = _ref(p.enter_seg)
+        if r:
+            p.evidence["enter_seg_owner"] = r
+    seal = (p.evidence.get("third_point") or {}).get("seg")
+    if seal is None:
+        seal = p.leave_seg
+    if seal is not None:
+        r = _ref(seal)
+        if r:
+            p.evidence["seal_seg_owner"] = dict(r)
+            p.evidence["depart_seg_owner"] = dict(r)
+
+
+def _seal_on_departure(cfg: ChanConfig, bars: Optional[Sequence[Bar]], p: Pivot,
+                       segments: Sequence[Segment], free_end: int,
+                       owned: Dict[int, int], lo: int) -> Optional[Pivot]:
+    """R-REF：延伸循环之外，取第一条不与 [ZD,ZG] 重叠的段作 seal/depart 候选。
+
+    - 若那条段与区间**重叠**（即延伸本可继续）：延伸到此为止，只截断不吸收；
+      该段是 owned 段时记 `extension_blocked_by_owner`，否则记
+      `extension_blocked_by_rung_boundary`（跨段延伸会破 G4，不上扩）。
+    - 若不重叠：无论 owned 与否都照常封口并判三类点（引用角色豁免）。
+    """
+    nxt = free_end + 1
+    if nxt >= len(segments):
+        return None
+    probe = PivotBuilder(cfg, "L2", bars)
+    if probe._overlaps(p, segments[nxt]):
+        owner = owned.get(nxt)
+        if owner is not None:
+            p.evidence["extension_blocked_by_owner"] = {
+                "seg": nxt + 1, "center_id": owner, "level": "L4"}
+        else:
+            p.evidence["extension_blocked_by_rung_boundary"] = {"seg": nxt + 1}
+        return None
+    for q in PivotBuilder.rebuild(cfg, "L2", bars, segments[lo:nxt + 1]):
+        _shift(q, lo)
+        if q.seg_start != p.seg_start or abs(q.zg - p.zg) > 1e-9:
+            continue
+        if q.evidence.get("close_seg") is None:
+            continue
+        q.evidence["config_hash"] = p.evidence.get("config_hash")
+        q.evidence["level_source"] = "L2"
+        q.evidence["rung"] = p.evidence.get("rung")
+        refresh_upgrade(q)
+        return q
+    return None
+
+
 def rebuild_centers_by_rung(
     cfg: ChanConfig,
     bars: Optional[Sequence[Bar]],
@@ -306,6 +372,7 @@ def rebuild_centers_by_rung(
     # ---- (2) free 段重建：真正的账本 L3 ----
     locals_: List[Pivot] = []
     diag: Dict[int, Dict[str, Any]] = {}
+    blocked: List[Dict[str, Any]] = []
     for r in rungs:
         kept: List[Pivot] = []
         for a, b in _free_runs(r, owned):
@@ -332,8 +399,24 @@ def rebuild_centers_by_rung(
                                    "reason": "absorbed_contains_owned",
                                    "rule": "R-COVER", "ruling": RULING_ID_B6})
                     continue
-                kept.append(p)
+                # R-REF：延伸循环之外的封口段可引用 owned 段（只读，不计数）
+                sealed = None
+                if p.evidence.get("close_seg") is None:
+                    sealed = _seal_on_departure(cfg2, bars, p, segments, b, owned, lo)
+                if p.evidence.get("extension_blocked_by_owner"):
+                    blocked.append({"rung": r.idx, "center_start": p.seg_start + 1,
+                                    "free_end": b + 1,
+                                    **p.evidence["extension_blocked_by_owner"]})
+                q = sealed or p
+                _tag_refs(q, segments, owned)
+                kept.append(q)
         locals_.extend(kept)
+
+    # R-REF：L4 自身的 enter/depart 也是只读引用（如 P5 的进入段属 P4）
+    for u in upgrades:
+        _tag_refs(u, segments, owned)
+    for rec in blocked:
+        rungs[rec["rung"]].evidence.setdefault("extension_blocked_by_owner", []).append(rec)
 
     # ---- (3) 编号继承：同 rung 同序位沿用上一账本编号（消失对象留空号） ----
     for r in rungs:

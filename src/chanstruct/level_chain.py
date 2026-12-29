@@ -289,6 +289,103 @@ def signature_groups(pivots: Sequence[Any]) -> List[Dict[str, Any]]:
     return [{"zg_zd": list(k), "members": v} for k, v in groups.items() if len(v) > 1]
 
 
+def _seg_extreme(seg: Any, bars: Sequence[Any], want_high: bool):
+    i0, i1 = sorted((seg.start.extreme_src, seg.end.extreme_src))
+    if bars is not None and 0 <= i0 <= i1 < len(bars):
+        best = None
+        for j in range(i0, i1 + 1):
+            v = bars[j].high if want_high else bars[j].low
+            if best is None or (v > best[0] if want_high else v < best[0]):
+                best = (v, j)
+        if best is not None:
+            return best
+    return ((seg.high if want_high else seg.low), i1)
+
+
+def ref_owned_violations(pivots: Sequence[Any], segments: Sequence[Any],
+                         bars: Optional[Sequence[Any]] = None) -> List[Dict[str, Any]]:
+    """G8（R-REF）：封口/进入/离开段的引用角色校验。
+
+    引用段（enter/depart/seal/third）只读：不写 owned_by、不进 seg_span/seg_count、
+    不计 GG/DD。这里校验：
+    1) seal 段与 [ZD,ZG] 不重叠；
+    2) seal 段方向指向离开方向（buy3=up / sell3=down）；
+    3) third_point.price = 该段 range 极值，src = 该极值 bar；
+    4) owned 引用与全局 owned_by 表一致（owned 段必须有 seal/enter 引用记录，
+       非 owned 段不得有）；
+    5) 引用不进 seg_count：seg_count = close_seg - seg_start + 1，seal 段不计数。
+    """
+    owners = {i: s.owned_by for i, s in enumerate(segments) if getattr(s, "owned_by", None)}
+    out: List[Dict[str, Any]] = []
+    for p in pivots:
+        tp = p.evidence.get("third_point")
+        ev = p.evidence
+        # 4) 引用一致性（enter / depart / seal）
+        for fld, idx in (("enter_seg_owner", p.enter_seg),
+                         ("depart_seg_owner", p.leave_seg),
+                         ("seal_seg_owner", (tp or {}).get("seg"))):
+            ref = ev.get(fld)
+            if idx is None:
+                if ref is not None:
+                    out.append({"rule": "G8", "center": p.idx + 1, "field": fld,
+                                "reason": "引用为空但记录了 owner"})
+                continue
+            o = owners.get(idx)
+            if o is None:
+                if ref is not None:
+                    out.append({"rule": "G8", "center": p.idx + 1, "field": fld,
+                                "reason": "该段未被 L4 占用却记了 owner", "ref": ref})
+            elif ref is None or ref.get("seg") != idx + 1 or ref.get("center_id") != o:
+                out.append({"rule": "G8", "center": p.idx + 1, "field": fld,
+                            "reason": "owner 与全局 owned_by 表不一致",
+                            "expected": {"seg": idx + 1, "center_id": o}, "ref": ref})
+        if tp is None:
+            continue
+        seal = tp["seg"]
+        seg = segments[seal]
+        # 5) 引用不进 seg_count
+        close = ev.get("close_seg")
+        if close is not None and (close != p.seg_end or close != p.leave_seg - 1
+                                  or p.seg_count != close - p.seg_start + 1):
+            out.append({"rule": "G8", "center": p.idx + 1,
+                        "reason": "封口/离开段被计入 seg_count",
+                        "close_seg": close, "leave": p.leave_seg,
+                        "seg_count": p.seg_count})
+        # 1) 与区间不重叠
+        if tp["kind"] == "buy3" and not (seg.low > p.zg):
+            out.append({"rule": "G8", "center": p.idx + 1, "reason": "buy3 封口段未完全高于 ZG",
+                        "seg_low": round(seg.low, 2), "zg": round(p.zg, 2)})
+        if tp["kind"] == "sell3" and not (seg.high < p.zd):
+            out.append({"rule": "G8", "center": p.idx + 1, "reason": "sell3 封口段未完全低于 ZD",
+                        "seg_high": round(seg.high, 2), "zd": round(p.zd, 2)})
+        # 2) 方向与离开段相反：buy3 是回抽段（向下），sell3 是反抽段（向上）
+        want = "down" if tp["kind"] == "buy3" else "up"
+        if seg.direction != want:
+            out.append({"rule": "G8", "center": p.idx + 1,
+                        "reason": "封口段方向与离开方向相反", "want": want,
+                        "got": seg.direction})
+        # 3) price/src 必须是该段 range 极值（buy3 取最低、sell3 取最高）
+        price, src = _seg_extreme(seg, bars, tp["kind"] == "sell3")
+        if abs(float(tp["price"]) - float(price)) > 1e-9 or int(tp["src"]) != int(src):
+            out.append({"rule": "G8", "center": p.idx + 1,
+                        "reason": "third_point.price/src 不是该段 range 极值",
+                        "got": [tp["price"], tp["src"]], "want": [price, src]})
+    return out
+
+
+def assert_no_ref_owned_violation(pivots: Sequence[Any], segments: Sequence[Any],
+                                  bars: Optional[Sequence[Any]] = None,
+                                  audit: Optional[Any] = None) -> List[Dict[str, Any]]:
+    """G8 阻断式：违规写 REF_OWNED_VIOLATION 事件并抛 StructureGateError。"""
+    v = ref_owned_violations(pivots, segments, bars)
+    if v:
+        if audit is not None:
+            audit.record("REF_OWNED_VIOLATION", level="L3",
+                         object_id=v[0].get("center"), action="blocked", detail={"violations": v[:5]})
+        raise StructureGateError("G8_REF_OWNED", f"引用角色违规 {len(v)} 条", {"first": v[0]})
+    return v
+
+
 def rung_center_problems(rungs: Sequence[Any],
                          seg_ctrs: Sequence[Dict[str, Any]] = ()) -> List[int]:
     """A1 1.4 + P-1（1B-6）走势段不变量：

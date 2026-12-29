@@ -20,7 +20,8 @@ from chanstruct.engine import ChanEngine
 from chanstruct.feed import CsvBarFeed
 from chanstruct.gates import StructureGateError
 from chanstruct.level_chain import (apply_center_layout, assert_no_l3_l4_overlap,
-                                    assert_no_same_level_overlap, l3_l4_overlaps,
+                                    assert_no_ref_owned_violation, assert_no_same_level_overlap,
+                                    l3_l4_overlaps, ref_owned_violations,
                                     rung_center_problems, same_level_overlaps)
 from chanstruct.pivot import PivotBuilder, center_level
 from chanstruct.rung_centers import apply_rung_diag, assign_owned, resolve_duplicates
@@ -371,3 +372,74 @@ def test_a2_divergence_amp_uses_range():
             assert abs(m_struct["amplitude"] - seg.amplitude) < 1e-9
             return
     pytest.skip("本样本所有线段 range 与 struct 幅度一致，无判别样本")
+
+
+# ---------------------------------------------------------------- 1B-7 R-REF 合成用例
+def _mk_seg(idx, high, low, direction):
+    from datetime import datetime
+    pt = SimpleNamespace(dt=datetime(2025, 1, 1), extreme_dt=datetime(2025, 1, 1),
+                         extreme_src=idx, price=(high + low) / 2)
+    return SimpleNamespace(idx=idx, high=high, low=low, direction=direction,
+                           start=pt, end=pt, owned_by=None)
+
+
+def test_ref_owned_p22_type_seal_is_readonly():
+    """P22 型：封口段（seg153）属 P23 → 三类点照常恢复，引用只读。"""
+    eng = _eng()
+    p22 = next(p for p in eng.pivots.pivots if p.idx + 1 == 22)
+    tp = p22.evidence["third_point"]
+    assert tp["kind"] == "sell3" and tp["seg"] == 152
+    assert p22.evidence["seal_seg_owner"] == {"seg": 153, "center_id": 23, "level": "L4"}
+    assert p22.evidence["depart_seg_owner"] == {"seg": 153, "center_id": 23, "level": "L4"}
+    # 引用不进 seg_count / GG / DD，也不写 owned_by
+    segs = eng.segments.segments
+    assert p22.seg_count == 4 and p22.evidence["close_seg"] == p22.seg_end == 151
+    assert p22.gg == max(s.high for s in segs[148:152])
+    assert p22.dd == min(s.low for s in segs[148:152])
+    assert segs[152].owned_by == 23
+    assert eng.snapshot().ref_owned_violations == []
+    assert eng.snapshot().ref_owned_count >= 3
+
+
+def test_counter_a_extension_seg_counted_breaks_g7():
+    """反例 A：把第 5 段（owned）算进 seg_span → G7 FAIL。"""
+    segs = [_mk_seg(i, 200.0, 190.0, "up") for i in range(0, 12)]
+    for i in range(5, 12):
+        segs[i].owned_by = 1
+    l4 = _mk_pivot(0, 4, 10, 3, 199.0, 191.0, level_up=True, seg_count=7)
+    l3 = _mk_pivot(1, 2, 5, 1, 200.0, 190.0)          # 吸收到 5 = owned 段
+    v = l3_l4_overlaps([l4, l3], segs)
+    assert v and v[0]["rule"] == "G7"
+    with pytest.raises(StructureGateError):
+        assert_no_l3_l4_overlap([l4, l3], segs)
+    assert assert_no_l3_l4_overlap([l4], segs) == []
+
+
+def test_counter_b_seal_back_inside_does_not_close():
+    """反例 B：封口段回到区间内 → 不封口（相交即延伸，不能当离开段）。"""
+    from chanstruct.rung_centers import _seal_on_departure
+    cfg = ChanConfig()
+    segs = [_mk_seg(i, 100.0, 90.0, "up") for i in range(0, 6)]
+    segs[4] = _mk_seg(4, 96.0, 94.0, "down")           # 回到 [ZD,ZG] 内
+    p = _mk_pivot(0, 0, 3, None, 100.0, 90.0)
+    p.evidence = {"close_seg": None}
+    out = _seal_on_departure(cfg, None, p, segs, 3, {}, 0)
+    assert out is None and p.evidence.get("third_point") is None
+    assert p.seg_end == 3                              # 未被吞入
+    assert p.evidence.get("extension_blocked_by_rung_boundary") == {"seg": 5}
+
+
+def test_counter_c_owned_extension_blocked_and_truncated():
+    """反例 C：延伸途中下一条与区间重叠且 owned → 截断，记 extension_blocked_by_owner。"""
+    from chanstruct.rung_centers import _seal_on_departure
+    cfg = ChanConfig()
+    segs = [_mk_seg(i, 100.0, 90.0, "up") for i in range(0, 6)]
+    segs[4] = _mk_seg(4, 101.0, 91.0, "up")            # 与区间重叠
+    segs[4].owned_by = 7
+    p = _mk_pivot(0, 0, 3, None, 100.0, 90.0)
+    p.evidence = {"close_seg": None}
+    out = _seal_on_departure(cfg, None, p, segs, 3, {4: 7}, 0)
+    assert out is None and p.seg_end == 3              # 截断在最后一条自由段
+    assert p.evidence["extension_blocked_by_owner"] == {"seg": 5, "center_id": 7, "level": "L4"}
+    assert p.evidence.get("third_point") is None
+    assert segs[4].owned_by == 7                       # 引用段不被改写
