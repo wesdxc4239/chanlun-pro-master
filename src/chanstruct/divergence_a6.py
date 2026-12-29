@@ -354,6 +354,7 @@ def build_divergences(
               "b_core_before": 0, "b_core_core_first": 0, "b_core_core_middle": 0,
               "b_core_core_last": 0, "b_core_after": 0,
               "b_gap0": 0, "b_gap1_enter_pullback": 0,
+              "no_departure_window": 0,
               "accepted_trend": 0, "accepted_pan": 0}
     gate: List[Dict[str, Any]] = []
     seen: set = set()
@@ -480,6 +481,19 @@ def build_divergences(
                 c_win = [e1, c_win[1]]
             else:
                 window_trim["c"]["after"] = list(c_win)
+            # A4b-①b（2026-12-29 裁定）：c 被 B 完全覆盖 → 没有「离开窗口」可比，
+            # 显式拒因 `no_departure_window`，直接拒、不进五门、不按退化窗口硬算。
+            if c_win[1] - c_win[0] + 1 <= 1:
+                funnel["no_departure_window"] += 1
+                rejects.append({"reason": "no_departure_window",
+                                "c_anchor": {"level": t.level, "kind": kind,
+                                             "b": b_u["idx"], "cur": r_u["idx"],
+                                             "ref": ref_u["idx"], "chain": t.idx},
+                                "direction": ref_dir,
+                                "c_before": window_trim["c"]["before"],
+                                "c_after": list(c_win), "bound_e1": e1,
+                                "window_trim": window_trim})
+                continue
         b_u_m = dict(b_u, bars=list(b_win))
         r_u_m = dict(r_u, bars=list(c_win) if c_win is not None else list(r_u["bars"]))
         # 比较方向：TREND 比 c/b（c=离开段、b=进入段）；PAN 比 b/a

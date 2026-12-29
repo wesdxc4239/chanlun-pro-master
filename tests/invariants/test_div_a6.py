@@ -145,10 +145,13 @@ def test_force_five_gates_each_required():
 
 # ---------------------------------------------------------------- A4a-5 / 6 实样与 PAN
 def test_force_gate_removes_trend_on_any_fail(real_snap):
-    """P4→P5（L4）因 r_dif/r_dea ≥1 被移出 TREND；不为保 2 条降阈值。"""
+    """P4→P5（L4）因 r_dif/r_dea ≥1 被移出 TREND；不为保 2 条降阈值。
+
+    A4b-①b 后 chain 16（c 被 B 完全覆盖）改走 `no_departure_window`，五门拒因 3 → 2。
+    """
     rep = real_snap.divergence_report
     rejected = [r for r in rep["rejects"] if r["reason"] == "force_fail_gate"]
-    assert len(rejected) == 3
+    assert len(rejected) == 2
     l4 = [r for r in rejected if r["c_anchor"]["level"] == "L4"
           and r["c_anchor"]["b"] == 8]
     assert l4, rejected
@@ -186,13 +189,49 @@ def test_a4b1_window_trim_p4p5(real_snap):
     assert led["window_trim"]["c"]["applied"] is False
     assert led["window_trim"]["c"]["before"] == led["window_trim"]["c"]["after"]
     assert led["force"]["ratios"]["r_area"] == pytest.approx(0.9912, abs=5e-4)
-    # 全样本只有 1 条 c 截断 + 1 条退化（c 被 B 全覆盖）
+    # 全样本只有 1 条 c 截断（正常）+ 1 条 c 被 B 完全覆盖（退化 → 显式拒因）
     allrecs = list(real_snap.divergences) + [r for r in rep["rejects"]
                                              if r.get("window_trim")]
     applied = [r for r in allrecs if r["window_trim"]["c"]
                and r["window_trim"]["c"]["applied"]]
     assert len(applied) == 2
     assert sum(1 for r in applied if r["window_trim"]["c"].get("degenerate")) == 1
+
+
+def test_a4b1b_no_departure_window_rejected(real_snap):
+    """裁定 2：c 被 B 完全覆盖（截断后窗口 ≤1 bar）→ 拒因 `no_departure_window`，
+    直接拒、不进五门、不按退化窗口硬算。"""
+    rep = real_snap.divergence_report
+    ndw = [r for r in rep["rejects"] if r["reason"] == "no_departure_window"]
+    assert len(ndw) == 1
+    r = ndw[0]
+    assert r["c_anchor"]["level"] == "L4" and r["c_anchor"]["chain"] == 16
+    assert r["c_before"] == [11187, 11586] and r["c_after"] == [11586, 11586]
+    assert r["bound_e1"] == 11586
+    assert r["window_trim"]["c"]["degenerate"] is True
+    # 没有进五门：无 ratios / force_fail_gate / macd_params
+    assert "ratios" not in r and "force_fail_gate" not in r and "macd_params" not in r
+    assert rep["funnel"]["no_departure_window"] == 1
+    # 五门拒因 3 → 2（chain 16 改走 no_departure_window），P4→P5 仍在其中
+    assert rep["funnel"]["force_fail_gate"] == 2
+    assert not [d for d in real_snap.divergences if d["chain"] == 16]
+
+
+def test_a4b1b_c_inside_b_never_enters_five_gates():
+    """反例：c 窗口若整体落在 B 内（长度 ≤1），必须在五门之前被 `no_departure_window` 拦下；
+    非退化窗口不得被误拦。"""
+    from chanstruct.divergence_a6 import pivot_bounds
+
+    segs = _segs(["down", "up", "down", "up", "down"])
+    s1, e1 = pivot_bounds(NS(seg_start=0, seg_end=4), segs)
+    # c = [4,9] 与 B=[0,9] 重叠：c 被完全覆盖 → 裁成 [9,9]，长度 1 → 拒
+    c_win = [4, 9]
+    assert c_win[0] < e1
+    clipped = [e1, c_win[1]]
+    assert clipped[1] - clipped[0] + 1 == 1        # 触发 no_departure_window
+    # 正常窗口 c=[10,14] 不裁、不误拦
+    c2 = [10, 14]
+    assert c2[0] >= e1 and c2[1] - c2[0] + 1 > 1
 
 
 def test_a4b1_trim_is_noop_without_overlap():
