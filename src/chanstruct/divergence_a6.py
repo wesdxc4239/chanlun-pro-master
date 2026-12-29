@@ -71,7 +71,7 @@ def pick_departure(pivot: Pivot, direction: str,
     """A6 候选序：`depart_seg`（leave_seg）→ `last_absorbed`（seg_end）。
 
     返回 (线段下标, 来源)；来源 ∈ {"depart_seg","last_absorbed","missing"}。
-    禁止用 `_same_dir_ref`（隔段同向）与 `enter_seg` 当 b。
+    仅用于 **c**（A6-R2 第 4 条：c 不变）。
     """
     for src, idx in (("depart_seg", getattr(pivot, "leave_seg", None)),
                      ("last_absorbed", pivot.seg_end)):
@@ -80,6 +80,82 @@ def pick_departure(pivot: Pivot, direction: str,
         if segments[idx].direction == direction:
             return idx, src
     return None, "missing"
+
+
+def pick_b(A: Pivot, B: Pivot, direction: str, segments: Sequence[Segment],
+           cfg: ChanConfig) -> Dict[str, Any]:
+    """A6-R2（2026-12-29）：b 按 `B.enter_seg` 方向分流，**不再**从 A 取。
+
+    1) `B.enter_seg.dir == T.dir` → b = B.enter_seg，gap=0，`b_source="B.enter_seg"`；
+       该段不合规 → 直接 reject，**不得退回 A.last_absorbed**；
+    2) 反向（回抽进入）→ b = B.enter_seg 紧前一段，须同向、首尾相接、gap 段反向、
+       且 b 是 A 的引用位；`b_gap="enter_pullback"`，gap=1；紧前段不合规 → b_missing，
+       **不继续往前找**（禁止 gap>1）；
+    3) `B.enter_seg is None`（边界）→ b = B 核心前最后一条同向段（须 A 引用位），
+       gap=0，`b_source="boundary_last_leg"`；无 → b_missing。
+    """
+    e = B.enter_seg
+    eps = 1e-9
+    if e is None or not (0 <= e < len(segments)):
+        for j in (B.seg_start - 1, B.seg_start - 2):
+            if (0 <= j < len(segments) and segments[j].direction == direction
+                    and j in (getattr(A, "leave_seg", None), A.seg_end)):
+                return {"status": "ok", "seg": j, "source": "boundary_last_leg",
+                        "gap": 0, "gap_seg": None}
+        return {"status": "reject", "reason": "b_missing",
+                "detail": "boundary: B.enter_seg 缺失且核心前无合规同向段"}
+    if segments[e].direction == direction:
+        return {"status": "ok", "seg": e, "source": "B.enter_seg",
+                "gap": 0, "gap_seg": None}
+    b = e - 1
+    if not (0 <= b < len(segments)):
+        return {"status": "reject", "reason": "b_missing",
+                "detail": "enter_pullback: 紧前段不存在"}
+    if segments[b].direction != direction:
+        return {"status": "reject", "reason": "b_missing",
+                "detail": "enter_pullback: 紧前段方向不符（gap>1 禁止继续往前找）"}
+    if abs(segments[b].end.price - segments[e].start.price) > eps:
+        return {"status": "reject", "reason": "b_missing",
+                "detail": "enter_pullback: b.end 与 gap.start 不相接"}
+    if abs(segments[e].end.price - segments[B.seg_start].start.price) > eps:
+        return {"status": "reject", "reason": "b_missing",
+                "detail": "enter_pullback: gap.end 不等于 B 起点"}
+    if b not in (getattr(A, "leave_seg", None), A.seg_end):
+        return {"status": "reject", "reason": "b_missing",
+                "detail": "enter_pullback: b 不是 A 的引用位"}
+    return {"status": "ok", "seg": b, "source": "enter_pullback",
+            "gap": 1, "gap_seg": e}
+
+
+def g12_violations(A: Pivot, B: Pivot, b_seg: int, gap_seg: Optional[int],
+                   direction: str, segments: Sequence[Segment],
+                   cfg: ChanConfig) -> List[Dict[str, Any]]:
+    """G12 `b_is_last_trend_leg`：b 是进入 B 前最后一条趋势方向段。
+
+    - b 与 B 之间不得夹同向段；gap ≤ 1；gap 段必须是 B.enter_seg 且反向；
+    - b 必须是 B.enter_seg 或 A 的引用位（depart_seg / last_absorbed）；
+    - b 不得落在 A 核心**内部**（核心末段即 A.seg_end，属引用位，允许）。
+    """
+    out: List[Dict[str, Any]] = []
+    tag = {"rule": "G12", "b": b_seg, "gap_seg": gap_seg}
+    stop = gap_seg if gap_seg is not None else min(B.seg_start, len(segments))
+    for j in range(b_seg + 1, stop):
+        if segments[j].direction == direction:
+            out.append({**tag, "reason": "b 与 B 之间夹同向段"})
+            break
+    if gap_seg is not None:
+        if gap_seg != B.enter_seg:
+            out.append({**tag, "reason": "gap 段不是 B.enter_seg"})
+        if gap_seg - b_seg != 1:
+            out.append({**tag, "reason": f"gap={gap_seg - b_seg} > 1"})
+        if segments[gap_seg].direction == direction:
+            out.append({**tag, "reason": "gap 段方向与趋势同向"})
+    if b_seg != B.enter_seg and b_seg not in (getattr(A, "leave_seg", None), A.seg_end):
+        out.append({**tag, "reason": "b 不在 A 引用位（也非 B.enter_seg）"})
+    core_hi = A.seg_start + cfg.pivot_min_segments - 1
+    if A.seg_start < b_seg < core_hi:
+        out.append({**tag, "reason": "b 在 A 核心内部"})
+    return out
 
 
 # ---------------------------------------------------------------- 主构建
@@ -124,6 +200,8 @@ def build_divergences(
     funnel = {"trend_types": 0, "pan_types": 0, "not_in_chain": 0, "b_missing": 0,
               "a_missing": 0, "c_invalid": 0, "b_eq_c": 0, "no_new_extreme": 0,
               "not_weaker": 0, "b_owned_by_core": 0, "gate_violation": 0,
+              "g12_rejected": 0, "gap_invalid": 0,
+              "b_gap0": 0, "b_gap1_enter_pullback": 0,
               "accepted_trend": 0, "accepted_pan": 0}
     gate: List[Dict[str, Any]] = []
     seen: set = set()
@@ -136,7 +214,20 @@ def build_divergences(
                 funnel["not_in_chain"] += 1
                 continue
             A, B = ms[-2], ms[-1]
-            b_seg, b_src = pick_departure(A, t.direction, segments)
+            b_pick = pick_b(A, B, t.direction, segments, cfg)
+            if b_pick["status"] != "ok":
+                funnel["b_missing"] += 1
+                funnel["gap_invalid"] += 1
+                rejects.append({"reason": b_pick["reason"], "chain": t.idx,
+                                "level": t.level, "kind": "TREND",
+                                "pivots": [p.idx + 1 for p in ms],
+                                "detail": b_pick.get("detail"),
+                                "B_enter": B.enter_seg,
+                                "enter_dir": (segments[B.enter_seg].direction
+                                              if B.enter_seg is not None
+                                              and B.enter_seg < len(segments) else None)})
+                continue
+            b_seg, b_src = b_pick["seg"], b_pick["source"]
             c_seg, c_src = pick_departure(B, t.direction, segments)
             a_seg = None
             kind, role, ref_dir = "TREND", "signal", t.direction
@@ -189,6 +280,18 @@ def build_divergences(
                             "anchor": {"c": ref_seg}})
             continue
 
+        # G12（A6-R2）：b 必须是进入 B 前最后一条趋势方向段
+        if kind == "TREND":
+            g12 = g12_violations(A, B, b_seg, b_pick["gap_seg"], t.direction,
+                                 segments, cfg)
+            if g12:
+                funnel["g12_rejected"] += 1
+                rejects.append({"reason": "g12_b_not_last_leg", "chain": t.idx,
+                                "level": t.level, "kind": kind,
+                                "detail": g12[0]["reason"], "b": b_seg,
+                                "gap_seg": b_pick["gap_seg"]})
+                continue
+
         # 比较方向：TREND 比 c/b（c=离开段、b=进入段）；PAN 比 b/a
         cur_u, ref_u = (r_u, b_u) if kind == "TREND" else (b_u, r_u)
         cm, rm = _metrics(cur_u, macd, bars), _metrics(ref_u, macd, bars)
@@ -237,6 +340,15 @@ def build_divergences(
             "pivot_ids": [p.idx for p in ms],
             "b": b_u["idx"], "b_unit": b_u["type"],
             "b_seg": b_seg, "b_span": span_cur, "b_source": b_src,
+            "b_dir": segments[b_seg].direction,
+            "b_gap": (b_pick["gap"] if kind == "TREND" else None),
+            "gap_seg": (b_pick["gap_seg"] if kind == "TREND" else None),
+            "gap_dir": (segments[b_pick["gap_seg"]].direction
+                        if kind == "TREND" and b_pick["gap_seg"] is not None else None),
+            "enter_seg": (B.enter_seg if kind == "TREND" else None),
+            "enter_dir": (segments[B.enter_seg].direction
+                          if kind == "TREND" and B.enter_seg is not None
+                          and B.enter_seg < len(segments) else None),
             "score": round(score, 4),
             "threshold": cfg.divergence_threshold,
             "new_extreme": {"pass": True,
@@ -265,6 +377,8 @@ def build_divergences(
                         "anchor_span": span_cur,
                         "rule": "a+A+b，b 弱于 a（盘整背驰，仅诊断）"})
         ledger.append(rec)
+        if kind == "TREND":
+            funnel["b_gap1_enter_pullback" if b_pick["gap"] == 1 else "b_gap0"] += 1
         funnel["accepted_trend" if kind == "TREND" else "accepted_pan"] += 1
 
     # ---- nested：L4 的 c 内包含 L3 背驰（只诊断，不合并计数）
@@ -347,9 +461,7 @@ def _g10_trend(t: Trend, A: Pivot, B: Pivot, b_seg: int, c_seg: int,
         out.append({**tag, "reason": "b/c 方向与趋势方向不一致"})
     if B.seg_start <= A.seg_end:
         out.append({**tag, "reason": "A/B 不相邻"})
-    # b 必须取 A 的引用位（depart_seg 或 last_absorbed），且不越过 B 起点
-    if b_seg not in (getattr(A, "leave_seg", None), A.seg_end):
-        out.append({**tag, "reason": "b 不在 A 的引用位（depart/last_absorbed）"})
+    # b 的位置由 G12 判定（A6-R2：enter_seg 分流），G10 只查"不越过 B 起点"
     if b_seg > B.seg_start:
         out.append({**tag, "reason": "b 越过 B 起点（不是 A→B 连接段）"})
     # c 是 B 的离开段，或 B 的 last_absorbed
