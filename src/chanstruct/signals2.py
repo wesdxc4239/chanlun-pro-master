@@ -277,6 +277,28 @@ def assert_time_order(signals: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]
     return bad
 
 
+# ---------------------------------------------------------------- 容量断言（G11 同类）
+def assert_third_capacity(rows: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """每个中枢最多 1 条三类点信号（封口唯一）。
+
+    同一中枢出现第 2 条即结构错误：抛 `ValueError`，不静默、不自行取舍。
+    """
+    seen: Dict[int, Dict[str, Any]] = {}
+    bad: List[Dict[str, Any]] = []
+    for r in rows:
+        pid = int(r["source"]["pivot"])
+        if pid in seen:
+            bad.append({"pivot": pid,
+                        "first": {"kind": seen[pid]["kind"], "bar": seen[pid]["bar"]},
+                        "dup": {"kind": r["kind"], "bar": r["bar"]},
+                        "rule": "每中枢 ≤1 条三类点（封口唯一）"})
+        else:
+            seen[pid] = r
+    if bad:
+        raise ValueError(f"三类点容量违规：{len(bad)} 个中枢出现多条信号 {bad[:3]}")
+    return bad
+
+
 # ---------------------------------------------------------------- 主入口
 def build_signals(cfg: ChanConfig, divergences: Sequence[Dict[str, Any]],
                   pivots: Sequence[Pivot], segs: Sequence[Segment],
@@ -292,6 +314,7 @@ def build_signals(cfg: ChanConfig, divergences: Sequence[Dict[str, Any]],
         if s2 is not None:
             second.append(s2)
     third = third_class(pivots, segs, bars)
+    third_capacity_violations = assert_third_capacity(third["signals"])
     signals = sorted(first + second + third["signals"],
                      key=lambda x: (x["bar"], x["class"], x["kind"]))
     time_order_violations = assert_time_order(signals)
@@ -322,6 +345,8 @@ def build_signals(cfg: ChanConfig, divergences: Sequence[Dict[str, Any]],
             "third_kept": len(third["signals"]),
             "third_dropped": len(third["review"]) - len(third["signals"]),
             "time_order_violations": len(time_order_violations),
+            "third_capacity_violations": len(third_capacity_violations),
+            "third_centers": len({int(x["source"]["pivot"]) for x in third["signals"]}),
         },
         "config_hash": cfg.hash,
     }

@@ -233,9 +233,10 @@ function renderCounts(){
     ['走势类型', c.trends, `趋势 ${c.trend}（L3 ${c.trend_L3}+L4 ${c.trend_L4}）/ 盘整 ${c.consolidation}`],
     ['背驰', c.divs, `${c.div_trend} 条 TREND · 五门全过`],
     ['信号', c.signals, `一类 ${c.c1} / 二类 ${c.c2} / 三类 ${c.c3}`],
-    ['三类点状态', `${c.third_confirmed}/${c.third}`, `已确认 ${c.third_confirmed} · 已失效 ${c.third_invalidated}`],
+    ['三类点状态', `${c.third_confirmed}/${c.third}`, `已确认 ${c.third_confirmed} · 已失效 ${c.third_invalidated} · 覆盖 ${c.third_centers} 个中枢（每中枢 ≤1）`],
     ['信号状态', `${c.sig_confirmed}/${c.sig_invalidated}`, 'CONFIRMED / INVALIDATED'],
-    ['门违规', c.g4+c.g6+c.g7+c.g8+c.g9, `G4 ${c.g4} · G6 ${c.g6} · G7 ${c.g7} · G8 ${c.g8} · G9 ${c.g9}`]
+    ['门违规', c.g4+c.g6+c.g7+c.g8+c.g9+c.third_capacity_violations,
+      `G4 ${c.g4} · G6 ${c.g6} · G7 ${c.g7} · G8 ${c.g8} · G9 ${c.g9} · 三类点容量 ${c.third_capacity_violations}`]
   ];
   $('#countCards').innerHTML = cards.map(([k,v,n])=>`<div class="card">
     <div class="k"><span>${k}</span></div><div class="v">${v}</div><div class="n">${esc(n)}</div></div>`).join('');
@@ -646,6 +647,11 @@ function selfCheck(){
   add('一类点', c.c1, D.signals.filter(x=>x.cls===1).length);
   add('二类点', c.c2, D.signals.filter(x=>x.cls===2).length);
   add('三类点信号', c.c3, D.signals.filter(x=>x.cls===3).length);
+  add('三类点覆盖中枢数', c.third_centers,
+    new Set(D.signals.filter(x=>x.cls===3).map(x=>x.src.pivot)).size);
+  add('三类点容量违规', 0, D.counts.third_capacity_violations);
+  add('中枢侧三类点', c.third, D.pivots.filter(p=>p.third).length);
+  add('中枢/信号状态一致', 0, D.pivots.filter(p=>p.third && p.third.state!==(D.signals.find(x=>x.cls===3&&x.src.pivot===p.i)||{}).state).length);
   add('信号 CONFIRMED', c.sig_confirmed, D.signals.filter(x=>x.state==='CONFIRMED').length);
   add('信号 INVALIDATED', c.sig_invalidated, D.signals.filter(x=>x.state==='INVALIDATED').length);
   add('逐段行数', c.seg_rows, D.segments.length);

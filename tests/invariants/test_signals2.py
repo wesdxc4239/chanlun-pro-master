@@ -9,8 +9,9 @@ import pytest
 from chanstruct.config import ChanConfig
 from chanstruct.engine import ChanEngine
 from chanstruct.feed import CsvBarFeed
-from chanstruct.signals2 import (GAP_K, TICK, _state, assert_time_order,
-                                 build_signals, first_class, second_class)
+from chanstruct.signals2 import (GAP_K, TICK, _state, assert_third_capacity,
+                                 assert_time_order, build_signals, first_class,
+                                 second_class)
 
 
 @pytest.fixture(scope="module")
@@ -117,3 +118,25 @@ def test_assert_time_order_rejects_inversion():
     bad = dict(good, confirmed_at=11)
     with pytest.raises(ValueError):
         assert_time_order([bad])
+
+
+# ---------------------------------------------------------------- 三类点容量（PR4-B）
+def test_third_capacity_one_per_center(snap):
+    """每个中枢最多 1 条三类点信号；本样本 24 条 ↔ 24 个中枢，1:1。"""
+    assert snap.signals_report["funnel"]["third_capacity_violations"] == 0
+    rows = [x for x in snap.signals if x["class"] == 3]
+    pids = [x["source"]["pivot"] for x in rows]
+    assert len(pids) == len(set(pids))
+    assert snap.signals_report["funnel"]["third_centers"] == len(rows)
+    # 中枢侧（third_point）与信号侧必须同集合
+    with_tp = {p["idx"] + 1 for p in snap.pivots if p["evidence"].get("third_point")}
+    assert with_tp == set(pids)
+
+
+def test_third_capacity_rejects_duplicate():
+    """同一中枢第 2 条三类点 → 容量断言抛错（不静默合并）。"""
+    one = {"kind": "buy3", "bar": 10, "source": {"pivot": 7, "seal_seg": 3}}
+    assert assert_third_capacity([one]) == []
+    dup = {"kind": "sell3", "bar": 42, "source": {"pivot": 7, "seal_seg": 9}}
+    with pytest.raises(ValueError):
+        assert_third_capacity([one, dup])

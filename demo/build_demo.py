@@ -196,7 +196,7 @@ def main() -> None:
     for p in pivots_raw:
         a, b = int(p["seg_start"]), min(int(p["seg_end"]), len(segs) - 1)
         tp = p["evidence"].get("third_point") or {}
-        st = third_state.get(p["idx"])
+        st = third_state.get(p["idx"] + 1)   # 信号侧 source.pivot 是 1-based 展示 id
         pivot_list.append({
             "i": p["idx"] + 1, "lv": p["level"], "up": bool(p.get("level_up")),
             "dir": p["direction"],
@@ -313,6 +313,8 @@ def main() -> None:
         "pivots_L3": sum(1 for p in pivot_list if p["lv"] == "L3"),
         "pivots_L4": sum(1 for p in pivot_list if p["lv"] == "L4"),
         "third": sum(1 for p in pivot_list if p["third"]),
+        "third_centers": len({x["source"]["pivot"] for x in signals if x["class"] == 3}),
+        "third_capacity_violations": snap["signals_report"]["funnel"]["third_capacity_violations"],
         "third_confirmed": sum(1 for p in pivot_list if p["third"] and p["third"]["state"] == "CONFIRMED"),
         "third_invalidated": sum(1 for p in pivot_list if p["third"] and p["third"]["state"] == "INVALIDATED"),
         "trends": len(trend_rows),
