@@ -294,7 +294,7 @@ rel_zd = collections.Counter()
 for a, b in zip(pivs, pivs[1:]):
     rel_zd["up" if b.zd > a.zg else "down" if b.zg < a.zd else "overlap"] += 1
 rel_v9 = collections.Counter(v9.center_relation(a, b) for a, b in zip(cs, cs[1:]))
-trend_cnt = sum(1 for t in snap.trends if t["kind"] == "trend")
+trend_cnt = sum(1 for t in snap.trends if t["kind"] == "trend")  # R-TREND：真趋势链数
 check("CHK-047", trend_cnt > 0 or all(v == "overlap" for v in rel_zd.values()),
       "按口径 D4（ZD/ZG 分离）至少形成 1 条多中枢趋势",
       f"ZD/ZG sep={dict(rel_zd)} but trends: engine multi-center=0/total26, v9 relation={dict(rel_v9)}",
@@ -481,6 +481,17 @@ check("CHK-071", not cover_bad and len(covered_rungs) == 12,
       f"covered={covered_rungs} bad={cover_bad[:5]}",
       "REBASELINE PR1.5-1B-6：不变量改为 center_count>=1 OR covered_by 非空 OR 边界")
 g8 = snap.ref_owned_violations
+tc = snap.trend_chain_violations
+tl = snap.trends_by_level
+check("CHK-075", len(tc) == 0 and set(tl) == {"L3", "L4"}
+      and sum(1 for t in snap.trends if t["kind"] == "trend") == 10
+      and sum(1 for t in snap.trends if t["kind"] == "consolidation") == 9
+      and sum(len(t["pivots"]) for t in snap.trends) == len(pivs),
+      "R-TREND：趋势链同级/相邻/分离/同向，级别隔离，30 中枢全部归链",
+      f"trend_chain_violations={len(tc)} switch={snap.trend_reject_stats} "
+      f"L3={len(tl['L3'])} L4={len(tl['L4'])}",
+      "REBASELINE PR1.5-1B-8-20261229：方向改取分离方向（sep_up/sep_dn），"
+      "enter 方向只作 strict_a_match 诊断；L4 夹在两 L3 之间不得跨级成链")
 check("CHK-073", len(g8) == 0 and snap.ref_owned_count >= 3,
       "G8（R-REF）：封口/进入/离开段只读引用，owner 与全局 owned_by 一致",
       f"ref_owned_violations={len(g8)} ref_owned_count={snap.ref_owned_count} {g8[:2]}",

@@ -32,6 +32,9 @@ class StructureSnapshot:
     l3_l4_overlap_violations: List[Dict[str, Any]] = field(default_factory=list)
     ref_owned_violations: List[Dict[str, Any]] = field(default_factory=list)
     ref_owned_count: int = 0
+    trend_chain_violations: List[Dict[str, Any]] = field(default_factory=list)
+    trend_reject_stats: Dict[str, int] = field(default_factory=dict)
+    trends_by_level: Dict[str, List[Dict[str, Any]]] = field(default_factory=dict)
     signature_groups: List[Dict[str, Any]] = field(default_factory=list)
     dedupe_events: List[Dict[str, Any]] = field(default_factory=list)
     trends: List[Dict[str, Any]] = field(default_factory=list)
@@ -59,6 +62,9 @@ class StructureSnapshot:
             "l3_l4_overlap_violations": self.l3_l4_overlap_violations,
             "ref_owned_violations": self.ref_owned_violations,
             "ref_owned_count": self.ref_owned_count,
+            "trend_chain_violations": self.trend_chain_violations,
+            "trend_reject_stats": self.trend_reject_stats,
+            "trends_by_level": self.trends_by_level,
             "signature_groups": self.signature_groups,
             "dedupe_events": self.dedupe_events,
             "trends": self.trends,

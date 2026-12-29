@@ -209,6 +209,7 @@ def _mk_pivot(idx, s0, s1, enter, zg, zd, *, level_up=False, seg_count=None,
         level_up=level_up,
         seg_count=(s1 - s0 + 1) if seg_count is None else seg_count,
         sub_of_center=None, spans_rungs=[], leave_seg=None,
+        born_at=0, confirmed_at=None, tentative=False,
         evidence={"close_seg": s1})
 
 
@@ -443,3 +444,63 @@ def test_counter_c_owned_extension_blocked_and_truncated():
     assert p.evidence["extension_blocked_by_owner"] == {"seg": 5, "center_id": 7, "level": "L4"}
     assert p.evidence.get("third_point") is None
     assert segs[4].owned_by == 7                       # 引用段不被改写
+
+
+# ---------------------------------------------------------------- 1B-8 R-TREND 合成用例
+def test_rtrend_chain_ignores_enter_direction():
+    """两中枢同级相邻同向分离但 enter 方向相反 → 必须成趋势（不得用 center.direction 门控）。"""
+    from chanstruct.trend import decompose, trend_chain_violations
+    a = _mk_pivot(0, 10, 12, 9, 100.0, 90.0, direction="up")
+    b = _mk_pivot(1, 14, 16, 13, 120.0, 110.0, direction="down")   # 分离 up，enter 相反
+    segs = [SimpleNamespace(start=None, end=None) for _ in range(40)]
+    ts = decompose([a, b], segs, ChanConfig(), "1m")
+    tr = [t for t in ts if t.kind == "trend"]
+    assert len(tr) == 1 and tr[0].direction == "up" and tr[0].pivots == [0, 1]
+    assert tr[0].evidence["strict_a_match"] is True
+    assert tr[0].evidence["b_depart_match"] is False      # 只作诊断，不作门
+    assert trend_chain_violations(ts, [a, b]) == []
+
+
+def test_rtrend_overlap_is_consolidation():
+    """两中枢区间重叠 → 各自盘整，不成链；链断言不报违规。"""
+    from chanstruct.trend import decompose, trend_chain_violations
+    a = _mk_pivot(0, 10, 12, 9, 100.0, 90.0)
+    b = _mk_pivot(1, 14, 16, 13, 105.0, 95.0)             # 与 a 重叠
+    segs = [SimpleNamespace(start=None, end=None) for _ in range(40)]
+    ts = decompose([a, b], segs, ChanConfig(), "1m")
+    assert all(t.kind == "consolidation" for t in ts) and len(ts) == 2
+    assert trend_chain_violations(ts, [a, b]) == []
+
+
+def test_rtrend_l4_between_l3_blocks_chain():
+    """L4 夹在两个 L3 之间 → L3 不得跨 L4 成链（级别隔离）。"""
+    from chanstruct.trend import decompose, trend_chain_violations
+    a = _mk_pivot(0, 10, 12, 9, 100.0, 90.0, direction="up")
+    big = _mk_pivot(1, 14, 24, 13, 130.0, 95.0, level_up=True, seg_count=11,
+                    direction="up")
+    c = _mk_pivot(2, 26, 28, 25, 160.0, 150.0, direction="up")
+    segs = [SimpleNamespace(start=None, end=None) for _ in range(40)]
+    ts = decompose([a, big, c], segs, ChanConfig(), "1m")
+    assert [t.kind for t in ts] == ["consolidation", "consolidation",
+                                    "consolidation"], [t.to_dict() for t in ts]
+    assert {t.level for t in ts} == {"L3", "L4"}
+    assert trend_chain_violations(ts, [a, big, c]) == []
+
+
+def test_rtrend_engine_counts_and_chain_gate():
+    """真实样本：trend_chain_violations=0，L3/L4 分开成链，盘整/趋势/无 三类计数。"""
+    eng = _eng()
+    snap = eng.snapshot()
+    assert snap.trend_chain_violations == []
+    lv = {t["level"] for t in snap.trends}
+    assert lv == {"L3", "L4"}
+    assert all(len(v) >= 1 for v in snap.trends_by_level.values())
+    trends = [t for t in snap.trends if t["kind"] == "trend"]
+    assert len(trends) == 10 and all(len(t["pivots"]) >= 2 for t in trends)
+    cons = [t for t in snap.trends if t["kind"] == "consolidation"]
+    assert len(cons) == 9 and all(len(t["pivots"]) == 1 for t in cons)
+    # 每个中枢恰属一条链，无「无中枢」遗漏
+    assert sum(len(t["pivots"]) for t in snap.trends) == len(snap.pivots) == 30
+    # 旧口径（enter 方向）会拒掉的 12 对中有成链的
+    assert snap.trend_reject_stats.get("direction_legacy", 0) >= 1
+    assert all(t["direction"] in ("up", "down") for t in trends)

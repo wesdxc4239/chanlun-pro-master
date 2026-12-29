@@ -27,7 +27,7 @@ from .rungs import RungBuilder
 from .segment import SegmentBuilder
 from .signals import SignalBuilder
 from .snapshot import StructureSnapshot
-from .trend import decompose
+from .trend import decompose, trend_chain_violations, trend_pair_diagnostics
 from .types import Bar, Signal
 
 
@@ -235,6 +235,9 @@ class ChanEngine:
         # 三类点信号本轮不重发（属 PR2 信号层），只在报告里给影响。
         self.trends = decompose(self.pivots.pivots, self.pivots.segments,
                                 self.cfg, self.cfg.level)
+        # R-TREND：趋势链断言（同级/相邻/分离/同向），诊断与 reject 统计只读
+        self.trend_chain_violations = trend_chain_violations(self.trends, self.pivots.pivots)
+        self.trend_diagnostics = trend_pair_diagnostics(self.pivots.pivots)
         det = DivergenceDetector(self.cfg, self.cfg.level)
         self.divergences = [d for d in (
             det.detect(s.idx, segs, self.pivots.pivots, self.macd, self.bars)
@@ -261,6 +264,10 @@ class ChanEngine:
             l3_l4_overlap_violations=list(self.l3_l4_overlap_violations),
             ref_owned_violations=list(self.ref_owned_violations),
             ref_owned_count=self.ref_owned_count,
+            trend_chain_violations=list(self.trend_chain_violations),
+            trend_reject_stats=dict(self.trend_diagnostics["trend_reject_stats"]),
+            trends_by_level={lv: [t.to_dict() for t in self.trends if t.level == lv]
+                             for lv in ("L3", "L4")},
             signature_groups=list(self.signature_groups),
             dedupe_events=list(self.dedupe_events),
             trends=[t.to_dict() for t in self.trends],
