@@ -9,7 +9,8 @@ import pytest
 from chanstruct.config import ChanConfig
 from chanstruct.engine import ChanEngine
 from chanstruct.feed import CsvBarFeed
-from chanstruct.signals2 import GAP_K, TICK, _state, build_signals, second_class
+from chanstruct.signals2 import (GAP_K, TICK, _state, assert_time_order,
+                                 build_signals, first_class, second_class)
 
 
 @pytest.fixture(scope="module")
@@ -75,3 +76,44 @@ def test_no_trading_instruction(snap):
                   "invalidated_at", "expired_at", "state"):
             assert k in s
         assert s["state"] in ("CANDIDATE", "CONFIRMED", "INVALIDATED", "EXPIRED")
+
+
+# ---------------------------------------------------------------- 时间语义（PR2-SIG2）
+def test_time_identity_no_inversion(snap):
+    """恒等式：born_at >= position_bar、confirmed_at >= verdict_bar/born_at。"""
+    assert snap.signals_report["funnel"]["time_order_violations"] == 0
+    for x in snap.signals:
+        assert x["born_at"] >= x["position_bar"]
+        if x["confirmed_at"] is not None:
+            assert x["confirmed_at"] >= x["verdict_bar"]
+            assert x["confirmed_at"] >= x["born_at"]
+
+
+def test_first_class_confirm_not_before_verdict():
+    """verdict_bar 晚于 position_bar 时，confirmed_at 不得早于 verdict_bar。"""
+    bars = [NS(open=10, high=10.2, low=9.8, close=10.0) for _ in range(120)]
+    for i in range(30, 60):                     # 价格下行到 9.0（c 段低点）
+        bars[i] = NS(open=10, high=10.0, low=9.0 + (i - 30) * 0.01,
+                     close=9.1 + (i - 30) * 0.01)
+    for i in range(60, 120):                    # 之后回升
+        bars[i] = NS(open=10, high=10.0 + (i - 60) * 0.01,
+                     low=9.5, close=9.6 + (i - 60) * 0.01)
+    div = {"kind": "TREND", "state": "CONFIRMED", "direction": "up", "level": "L3",
+           "b": 3, "c": 7, "chain": 0, "score": 0.5,
+           "c_bars": [31, 59], "b_bars": [10, 20],
+           "position_bar": 44, "verdict_bar": 90}
+    sig = first_class(div, [], bars)
+    assert sig is not None
+    assert sig["position_bar"] == 31        # c 段最低点所在的 bar
+    assert sig["verdict_bar"] == 90
+    assert sig["born_at"] == 90             # 背驰成立前不可观测
+    assert sig["confirmed_at"] is None or sig["confirmed_at"] >= 90
+
+
+def test_assert_time_order_rejects_inversion():
+    good = {"kind": "buy1", "bar": 10, "position_bar": 10, "verdict_bar": 12,
+            "born_at": 12, "confirmed_at": 13}
+    assert assert_time_order([good]) == []
+    bad = dict(good, confirmed_at=11)
+    with pytest.raises(ValueError):
+        assert_time_order([bad])

@@ -93,9 +93,10 @@ def first_class(div: Dict[str, Any], segs: Sequence[Segment],
     if ext is None:
         return None
     price, pos = ext
-    born = int(div.get("verdict_bar", pos))
+    verdict = int(div.get("verdict_bar", pos))
+    born = max(verdict, pos)          # 背驰成立前"一类点"不可观测；born_at 不得早于 position
     need = max(TICK, GAP_K * atr(bars, pos))
-    st = _state(bars, pos, up, price + need if up else price - need, price)
+    st = _state(bars, born, up, price + need if up else price - need, price)
     return {
         "kind": "buy1" if up else "sell1",
         "class": 1,
@@ -103,6 +104,8 @@ def first_class(div: Dict[str, Any], segs: Sequence[Segment],
         "direction": "up" if up else "down",
         "price": round(price, 2),
         "bar": pos,
+        "position_bar": pos,
+        "verdict_bar": verdict,
         "born_at": born,
         "confirmed_at": st["confirmed_at"],
         "invalidated_at": st["invalidated_at"],
@@ -162,7 +165,10 @@ def second_class(sig1: Dict[str, Any], bars: Sequence[Bar]) -> Optional[Dict[str
     need = max(TICK, GAP_K * atr(bars, ref_bar))
     if gap < need:
         return None
-    st = _state(bars, ref_bar, up,
+    parent_conf = sig1.get("confirmed_at")
+    born = max(ref_bar, int(sig1["born_at"]),
+               int(parent_conf) if parent_conf is not None else 0)
+    st = _state(bars, born, up,
                 bars[hi_bar].high if up else bars[hi_bar].low, sig1["price"])
     return {
         "kind": "buy2" if up else "sell2",
@@ -171,7 +177,9 @@ def second_class(sig1: Dict[str, Any], bars: Sequence[Bar]) -> Optional[Dict[str
         "direction": sig1["direction"],
         "price": round(price, 2),
         "bar": ref_bar,
-        "born_at": ref_bar,
+        "position_bar": ref_bar,
+        "verdict_bar": int(sig1["verdict_bar"]),
+        "born_at": born,
         "confirmed_at": st["confirmed_at"],
         "invalidated_at": st["invalidated_at"],
         "expired_at": st["expired_at"],
@@ -220,12 +228,16 @@ def third_class(pivots: Sequence[Pivot], segs: Sequence[Segment],
         if row["keep"]:
             price, pos = ext
             edge = p.zg if up else p.zd
-            st = _state(bars, pos, up, price, edge)
+            lo_b, hi_b = sorted((seg.start.extreme_src, seg.end.extreme_src))
+            verdict = max(lo_b, hi_b)     # 离开段走完才判得出三类点
+            born = max(verdict, pos)
+            st = _state(bars, born, up, price, edge)
             rec = {
                 "kind": kind,
                 "class": 3, "level": p.level,
                 "direction": "up" if up else "down",
-                "price": round(price, 2), "bar": pos, "born_at": pos,
+                "price": round(price, 2), "bar": pos,
+                "position_bar": pos, "verdict_bar": verdict, "born_at": born,
                 "confirmed_at": st["confirmed_at"],
                 "invalidated_at": st["invalidated_at"],
                 "expired_at": st["expired_at"],
@@ -240,6 +252,29 @@ def third_class(pivots: Sequence[Pivot], segs: Sequence[Segment],
                              "price": rec["price"], "state": rec["state"]}
         rows.append(row)
     return {"review": rows, "signals": keep}
+
+
+# ---------------------------------------------------------------- 时间语义断言
+def assert_time_order(signals: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """恒等式：`confirmed_at >= verdict_bar`、`born_at >= position_bar`、
+    `confirmed_at >= born_at`；违反即抛错（不许静默）。"""
+    bad: List[Dict[str, Any]] = []
+    for x in signals:
+        pos, vb = x["position_bar"], x["verdict_bar"]
+        born, conf = x["born_at"], x.get("confirmed_at")
+        if born < pos:
+            bad.append({"kind": x["kind"], "bar": x["bar"], "field": "born_at<position_bar",
+                        "position_bar": pos, "born_at": born})
+        if conf is not None:
+            if conf < vb:
+                bad.append({"kind": x["kind"], "bar": x["bar"], "field": "confirmed_at<verdict_bar",
+                            "verdict_bar": vb, "confirmed_at": conf})
+            if conf < born:
+                bad.append({"kind": x["kind"], "bar": x["bar"], "field": "confirmed_at<born_at",
+                            "born_at": born, "confirmed_at": conf})
+    if bad:
+        raise ValueError(f"信号时间语义倒挂 {len(bad)} 条: {bad[:3]}")
+    return bad
 
 
 # ---------------------------------------------------------------- 主入口
@@ -259,6 +294,7 @@ def build_signals(cfg: ChanConfig, divergences: Sequence[Dict[str, Any]],
     third = third_class(pivots, segs, bars)
     signals = sorted(first + second + third["signals"],
                      key=lambda x: (x["bar"], x["class"], x["kind"]))
+    time_order_violations = assert_time_order(signals)
     counts = {
         "c1": len(first), "c2": len(second), "c3": len(third["signals"]),
         "buy1": sum(1 for x in signals if x["kind"] == "buy1"),
@@ -285,6 +321,7 @@ def build_signals(cfg: ChanConfig, divergences: Sequence[Dict[str, Any]],
             "third_total": len(third["review"]),
             "third_kept": len(third["signals"]),
             "third_dropped": len(third["review"]) - len(third["signals"]),
+            "time_order_violations": len(time_order_violations),
         },
         "config_hash": cfg.hash,
     }
