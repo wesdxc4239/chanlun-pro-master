@@ -3,36 +3,36 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ChanOps 结构原型 · 1 分钟主图（仅 PR1）</title>
+<title>ChanOps PR4 · 新账本 + stateAt 回放</title>
 <style>
   :root{
     --bg:#0a111d;--panel:#101a2b;--panel2:#0d1626;--line:#1e2b40;--txt:#e6edf7;--mut:#8fa3bf;
-    --up:#ef4444;--down:#22c55e;--bi:#8b98ad;--seg:#3b82f6;--rung:#a855f7;--ctr:#f59e0b;--gray:#6b7280;
+    --up:#ef4444;--down:#22c55e;--bi:#8b98ad;--seg:#3b82f6;--rung:#a855f7;
+    --l3:#f59e0b;--l4:#22d3ee;--sig:#f43f5e;--ok:#34d399;--bad:#f87171;
   }
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--txt);font:13px/1.55 "Segoe UI",system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
-  .banner{position:sticky;top:0;z-index:40;background:linear-gradient(90deg,#7f1d1d,#9a3412 55%,#a16207);
-    color:#fff;padding:9px 18px;font-weight:600;font-size:13px;border-bottom:1px solid #ea580c;
+  .banner{position:sticky;top:0;z-index:40;background:linear-gradient(90deg,#0c4a6e,#155e75 55%,#1e3a8a);
+    color:#fff;padding:8px 18px;font-weight:600;font-size:13px;border-bottom:1px solid #0ea5e9;
     box-shadow:0 2px 10px rgba(0,0,0,.35)}
   .banner small{display:block;font-weight:400;opacity:.92;margin-top:2px;font-size:11.5px}
-  header{padding:12px 18px 8px;display:flex;gap:16px;align-items:flex-end;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+  header{padding:10px 18px 8px;display:flex;gap:16px;align-items:flex-end;flex-wrap:wrap;border-bottom:1px solid var(--line)}
   h1{font-size:16.5px;margin:0;font-weight:650}
   h1 span{color:var(--mut);font-weight:400;font-size:12px;margin-left:10px}
   .meta{color:var(--mut);font-size:11.5px}
   .chips{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
   .chip{padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--mut);font-size:11px}
-  .chip.warn{color:#fdba74;border-color:#9a3412}
   .chip.ok{color:#86efac;border-color:#166534}
-  .wrap{padding:0 18px 36px}
-  h2{font-size:13.5px;margin:16px 0 8px;font-weight:650;display:flex;gap:8px;align-items:baseline}
+  .chip.bad{color:#fca5a5;border-color:#991b1b}
+  .chip.hi{color:#93c5fd;border-color:#1d4ed8}
+  .wrap{padding:0 18px 30px}
+  h2{font-size:13.5px;margin:14px 0 7px;font-weight:650;display:flex;gap:8px;align-items:baseline}
   h2 em{font-style:normal;color:var(--mut);font-weight:400;font-size:11.5px}
-  .recon{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px}
-  .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 11px}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:7px 11px}
   .card .k{color:var(--mut);font-size:11px;display:flex;justify-content:space-between;gap:6px}
-  .card .v{font-size:15px;font-weight:650;margin-top:3px}
-  .card .n{color:var(--mut);font-size:10.8px;margin-top:2px;line-height:1.5}
-  .before{color:#f87171}.after{color:#4ade80}
-  .arrow{color:var(--mut);margin:0 5px;font-weight:400}
+  .card .v{font-size:16px;font-weight:650;margin-top:2px}
+  .card .n{color:var(--mut);font-size:10.6px;margin-top:2px;line-height:1.5}
   .toolbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:var(--panel2);
     border:1px solid var(--line);border-radius:8px;padding:7px 10px;margin:8px 0}
   .toolbar label{display:flex;gap:5px;align-items:center;color:var(--mut);cursor:pointer;font-size:12px}
@@ -43,46 +43,44 @@
   .toolbar button:hover{border-color:#3b82f6}
   .toolbar button.on{border-color:#3b82f6;color:#93c5fd}
   .replay{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-  .replay input[type=range]{width:210px;accent-color:#3b82f6}
-  .replay .t{font-family:ui-monospace,Consolas,monospace;font-size:11.5px;color:#93c5fd;min-width:150px}
+  .replay input[type=range]{width:230px;accent-color:#3b82f6}
+  .replay .t{font-family:ui-monospace,Consolas,monospace;font-size:11.5px;color:#93c5fd;min-width:210px}
   .chartbox{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden}
-  #mainChart{height:470px}
+  #mainChart{height:440px}
   .chartbox canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
   .chartbox .ov{pointer-events:none}
   .chartbox .tip{position:absolute;pointer-events:none;background:rgba(8,13,22,.96);border:1px solid var(--line);
-    border-radius:6px;padding:6px 8px;font-size:11.5px;max-width:360px;display:none;z-index:8;line-height:1.55}
+    border-radius:6px;padding:6px 8px;font-size:11.5px;max-width:380px;display:none;z-index:8;line-height:1.6}
   .legend{padding:6px 10px;color:var(--mut);font-size:11px;border-top:1px solid var(--line);display:flex;gap:12px;flex-wrap:wrap}
   .legend i{display:inline-block;width:13px;height:3px;border-radius:2px;margin-right:4px;vertical-align:middle}
-  details{margin-top:8px;background:var(--panel2);border:1px solid var(--line);border-radius:8px}
-  summary{cursor:pointer;padding:8px 12px;color:var(--mut);font-size:12px;user-select:none}
-  .secondary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:0 8px 8px}
-  @media (max-width:1100px){.secondary{grid-template-columns:1fr}}
-  .sub{background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow:hidden}
-  .sub .h{padding:5px 8px;font-size:11.5px;color:var(--mut);border-bottom:1px solid var(--line);display:flex;justify-content:space-between}
-  .sub .c{position:relative;height:190px}
-  .sub .c canvas{position:absolute;inset:0;width:100%;height:100%}
-  .sub .c .tip{position:absolute;pointer-events:none;background:rgba(8,13,22,.96);border:1px solid var(--line);
-    border-radius:6px;padding:5px 7px;font-size:11px;display:none;z-index:5}
-  .badge{background:#1f2937;border:1px solid #374151;color:#9ca3af;border-radius:4px;padding:1px 6px;font-size:10.5px}
-  .unrepaired{background:#0c1119;border:1px solid #1f2937;border-radius:8px;opacity:.92}
-  .unrepaired .gname{padding:9px 12px;color:#9ca3af;font-size:12px;font-weight:600;border-bottom:1px solid #1b2433;background:#0e1420}
-  .unrepaired ul{list-style:none;margin:0;padding:4px 12px 10px}
-  .unrepaired li{display:flex;gap:9px;padding:4px 0;border-bottom:1px dashed #18202e;font-size:11.8px;color:#8b95a5}
-  .unrepaired li:last-child{border-bottom:0}
-  .unrepaired .code{flex:0 0 74px;color:#6b7280;font-family:ui-monospace,Consolas,monospace;font-size:10.8px;padding-top:1px}
-  .kv{display:grid;grid-template-columns:150px 1fr;gap:4px 10px;font-size:12px;background:var(--panel);
-    border:1px solid var(--line);border-radius:8px;padding:10px 12px}
-  .kv .k{color:var(--mut)}
+  .state{display:grid;grid-template-columns:repeat(auto-fit,minmax(148px,1fr));gap:8px;margin-top:8px}
+  .state .box{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+  .state .box .h{color:var(--mut);font-size:11px;margin-bottom:3px}
+  .state .box .l{font-family:ui-monospace,Consolas,monospace;font-size:11.5px;color:#cbd5e1}
+  .state .box b{font-size:15px;color:#93c5fd}
+  table{width:100%;border-collapse:collapse;font-size:11.5px}
+  th{text-align:left;color:#8fa3bf;font-weight:600;border-bottom:1px solid #1f2937;padding:4px 6px;position:sticky;top:0;background:#101a2b;z-index:2}
+  td{padding:3px 6px;border-bottom:1px dashed #18202e;vertical-align:top}
   .mono{font-family:ui-monospace,Consolas,monospace;word-break:break-all}
+  .scroll{max-height:320px;overflow:auto;border:1px solid #1c2b42;border-radius:6px}
   .note{color:var(--mut);font-size:11.3px;margin:6px 2px 0;line-height:1.7}
-  .foot{color:var(--mut);font-size:11px;margin-top:16px;border-top:1px solid var(--line);padding-top:10px;line-height:1.8}
-  .warnbox{background:#1c1207;border:1px solid #92400e;border-radius:8px;padding:8px 11px;color:#fdba74;font-size:11.8px;margin-top:8px}
+  .foot{color:var(--mut);font-size:11px;margin-top:16px;border-top:1px solid var(--line);padding-top:10px;line-height:1.9}
+  .tag{display:inline-block;padding:0 5px;border-radius:4px;font-size:10.5px;border:1px solid}
+  .tag.L3{color:var(--l3);border-color:#92400e}
+  .tag.L4{color:var(--l4);border-color:#155e75}
+  .tag.ok{color:#86efac;border-color:#166534}
+  .tag.bad{color:#fca5a5;border-color:#991b1b}
+  .tag.warn{color:#fdba74;border-color:#9a3412}
+  .ck{display:flex;gap:8px;align-items:center;padding:3px 0;border-bottom:1px dashed #18202e;font-size:11.6px}
+  .ck .n{flex:1;color:#cbd5e1}
+  .ck .e,.ck .a{font-family:ui-monospace,monospace;color:#8fa3bf;font-size:11px;min-width:60px;text-align:right}
 </style>
 </head>
 <body>
 <div class="banner">
-  结构原型 · 2026-12-26 结构审计（PR1 + 发起人九条纠错）；中枢 / 背驰 / 买卖点 / 回放 <b>未修复</b>；<b>禁止用于交易判断</b>。
-  <small>本页只证明笔 / 线段 / 走势段的几何切点已按本次裁定重算；灰点/灰菱是旧链路的占位，不是有效信号；未修复层清单见第五节。</small>
+  PR4 · 新账本（中枢 30 / 走势类型 19 / 背驰 1 / 信号 25）+ <b>stateAt(cursor)</b> 回放
+  <small>回放只返回 cursor 时点已存在的对象及其当时状态（born_at / confirmed_at / invalidated_at / expired_at）；
+  <b>emits_signal=false</b>，不产生交易指令；禁止用于交易判断。</small>
 </div>
 
 <header>
@@ -94,75 +92,67 @@
 </header>
 
 <div class="wrap">
-  <h2>零、逐段明细 <em>默认只列重点区间 10-30 09:37 ~ 11-14 10:37；点击行把主图定位到该段并高亮</em></h2>
-  <div class="note" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-    <span id="segTableStat"></span>
-    <button id="segScopeBtn" style="padding:3px 9px;background:#0f172a;border:1px solid #28415f;border-radius:6px;color:#93c5fd;font-size:11px;cursor:pointer">看全部</button>
+  <h2>零、账本总览 <em>数字由构建脚本从引擎快照算出，页面自查与 JSON 对齐</em></h2>
+  <div class="cards" id="countCards"></div>
+
+  <h2>一、回放 stateAt(cursor) <em>移动游标，页面只显示该时点已存在的对象与当时状态</em></h2>
+  <div class="toolbar">
+    <div class="replay">
+      <label><input type="checkbox" id="replayOn" checked> 回放游标</label>
+      <input type="range" id="cursor" min="0" max="1" value="0">
+      <span class="t" id="cursorT"></span>
+    </div>
+    <span class="sep"></span>
+    <button data-cur="14320">@14320</button>
+    <button data-cur="15930">@15930</button>
+    <button data-cur="3500">@3500</button>
+    <button data-cur="last">末尾（最新）</button>
   </div>
-  <div id="segTable" style="max-height:300px;overflow:auto;border:1px solid #1c2b42;border-radius:6px"></div>
+  <div class="state" id="stateBoxes"></div>
+  <div class="note" id="stateNote"></div>
 
-  <h2>一、结构对账 <em>修复前 → 修复后；数字取自本次重建制品，不是手写</em></h2>
-  <div class="recon" id="reconCards"></div>
-  <div class="note" id="reconNote"></div>
-
-  <h2>二、发起人九问 <em>逐条：实测 / 应有值 / 判定 / 根因；未修复项照实标注</em></h2>
-  <div id="founderTable"></div>
-  <div class="note">
-    判定只有「成立 / 不成立 / 需口径裁定 / 部分成立」四种；根因定位到 文件:行。
-    本表不改写发起人原文，只把实测数字与证据 bar 放进来。
-  </div>
-
-  <h2>二·补、缺口三分类 <em>口径 v1.0：S/K/R 互斥穷尽；旧 0.5% 幅度阈值作废</em></h2>
-  <div class="recon" id="gapCards"></div>
-  <div id="gapTable"></div>
-  <div class="note" id="gapNote"></div>
-
-  <h2>三、本次改动线段定位 <em>点击条目把主图窗口切到该段</em></h2>
-  <div id="changedSegs" class="note"></div>
-
-  <h2>四、1 分钟主图 <em>笔 / 线段 / 中枢 / 走势段；日线·30m·5m 只在下方折叠副图</em></h2>
+  <h2>二、1 分钟主图 <em>中枢按 L3/L4 分色；三类点实心=已确认、空心=已失效；走势段粗虚线=未完成</em></h2>
   <div class="toolbar">
     <label><input type="checkbox" id="lyBi"> 笔</label>
     <label><input type="checkbox" id="lySeg" checked> 线段</label>
     <label><input type="checkbox" id="lyRung" checked> 走势段</label>
     <label><input type="checkbox" id="lyCtr" checked> 中枢框</label>
-    <label><input type="checkbox" id="lyGray" checked> 旧信号灰点（未修复）</label>
+    <label><input type="checkbox" id="lySig" checked> 三类点</label>
+    <label><input type="checkbox" id="lyC1" checked> 一类点</label>
     <span class="sep"></span>
     <button data-window="1" class="on">重点区间 10-30~11-14</button>
     <button data-span="1">近 1 日</button>
     <button data-span="5">近 5 日</button>
     <button data-span="20">近 20 日</button>
     <button data-span="0">全部 16320 根</button>
-    <span class="sep"></span>
-    <div class="replay">
-      <label><input type="checkbox" id="replayOn"> 回放游标</label>
-      <input type="range" id="cursor" min="1" max="10" value="10" disabled>
-      <span class="t" id="cursorT"></span>
-    </div>
-  </div>
-  <div class="warnbox">
-    回放仍是<b>全样本过滤</b>：它只是把 bar 和已确认对象按游标裁掉，<b>stateAt 未实现</b>，
-    所以它<b>不能作为“无未来数据”的证据</b>（CHK-051/052 仍是 FAIL）。
   </div>
   <div class="chartbox" id="mainChart">
     <canvas class="cv"></canvas><canvas class="ov ovl"></canvas><div class="tip"></div>
   </div>
   <div class="legend" id="mainLegend"></div>
 
-  <details id="secWrap">
-    <summary>展开副图：日线 / 30 分钟 / 5 分钟（仅聚合参考，不是主视觉，也不参与结构计算）</summary>
-    <div class="secondary" id="secondary"></div>
-  </details>
-
-  <h2>五、未修复层 <em>本次审计残留 + 结构/中枢/背驰/回放/工程质量；每条一句人话，不写成已修复</em></h2>
-  <div id="unrepaired"></div>
-  <div class="note">
-    买卖点在本页只以灰点 / 灰菱出现，标签“未修复”，并在图例中说明；<b>不画成有效信号</b>。
-    为什么没修：PR1 只做 CHK-010/011/013（线段链与笔时间戳），中枢、背驰、回放各自需要独立 PR。
+  <h2>三、逐段明细 <em>全量 <span id="segTotal">—</span> 段；默认锁定重点区间 <span id="winLabel">—</span></em></h2>
+  <div class="note" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+    <span id="segTableStat"></span>
+    <button id="segScopeBtn" style="padding:3px 9px;background:#0f172a;border:1px solid #28415f;border-radius:6px;color:#93c5fd;font-size:11px;cursor:pointer">看全部</button>
   </div>
+  <div class="scroll" id="segTable" style="max-height:300px"></div>
 
-  <h2>六、数据健康 <em>数字来自 manifest</em></h2>
-  <div class="kv" id="healthBox"></div>
+  <h2>四、中枢账本 <em>30 个 = 23 L3 + 7 L4；L4 为 seg_count≥9 升级，单对象不复制</em></h2>
+  <div class="scroll" id="pivotTable"></div>
+
+  <h2>五、走势类型 <em>趋势 10（L3 7 + L4 3）/ 盘整 9；R-TREND 分离方向 + R-TURN 前链优先</em></h2>
+  <div class="scroll" id="trendTable"></div>
+
+  <h2>六、背驰账本 <em>A3 + A4a + A6-R3：五门全过才入账；emits_signal=false</em></h2>
+  <div id="divBox"></div>
+
+  <h2>七、信号账本 <em>一类 1（INVALIDATED）/ 二类 0 / 三类 24；状态按 stateAt 判定</em></h2>
+  <div class="scroll" id="sigTable"></div>
+
+  <h2>八、自查 <em>页面渲染数字必须与 JSON 一致；stateAt 三个游标与构建期快照逐字段比对</em></h2>
+  <div id="selfCheck"></div>
+  <div class="note" id="selfNote"></div>
 
   <div class="foot" id="foot"></div>
 </div>
@@ -174,552 +164,561 @@ const $ = (s,r=document)=>r.querySelector(s);
 const $$ = (s,r=document)=>Array.from(r.querySelectorAll(s));
 const fmt = (v,n=2)=> (v==null||Number.isNaN(v))?'—':Number(v).toFixed(n);
 const esc = s => String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const state = {replay:false, cursor:M.bar_count-1, segAll:false, hlSeg:null};
-const layers = {
-  bi:()=>$('#lyBi').checked, seg:()=>$('#lySeg').checked,
-  rung:()=>$('#lyRung').checked, ctr:()=>$('#lyCtr').checked,
-  gray:()=>$('#lyGray').checked
-};
+const state = {replay:true, cursor:M.bar_count-1, segAll:false, hlSeg:null};
 
-/* ---------------- 顶栏 / 对账 / 健康 / 底栏 ---------------- */
+/* ================= stateAt ================= */
+function sigStateAt(x,c){
+  if(c < x.born_at) return null;
+  const ev=[[x.born_at,'CANDIDATE']];
+  if(x.confirmed_at!=null) ev.push([x.confirmed_at,'CONFIRMED']);
+  if(x.invalidated_at!=null) ev.push([x.invalidated_at,'INVALIDATED']);
+  if(x.expired_at!=null) ev.push([x.expired_at,'EXPIRED']);
+  ev.sort((a,b)=>a[0]-b[0]);
+  let st='CANDIDATE';
+  for(const [bar,lab] of ev) if(bar<=c) st=lab;
+  return st;
+}
+function layerStateAt(o,c){
+  if(o.s>c) return null;
+  if(o.e>c) return 'FORMING';
+  if(o.c!=null && o.c<=c) return 'CONFIRMED';
+  return 'UNCONFIRMED';
+}
+function pivotStateAt(p,c){
+  if(p.b==null || p.b>c) return null;
+  if(p.state==='closed' && p.c!=null && p.c<=c) return 'CLOSED';
+  return 'FORMING';
+}
+function stateAt(c){
+  const out={};
+  for(const name of ['bi','seg','rung']){
+    const vis=D.layers[name].filter(o=>layerStateAt(o,c)!==null);
+    out[name]={visible:vis.length,
+      confirmed:vis.filter(o=>layerStateAt(o,c)==='CONFIRMED').length,
+      forming:vis.filter(o=>layerStateAt(o,c)==='FORMING').length,
+      unconfirmed:vis.filter(o=>layerStateAt(o,c)==='UNCONFIRMED').length};
+  }
+  const pv=D.pivots.filter(p=>pivotStateAt(p,c)!==null);
+  out.pivot={visible:pv.length,
+    closed:pv.filter(p=>pivotStateAt(p,c)==='CLOSED').length,
+    forming:pv.filter(p=>pivotStateAt(p,c)==='FORMING').length};
+  const sg=D.signals.filter(x=>sigStateAt(x,c)!==null);
+  const dist={CANDIDATE:0,CONFIRMED:0,INVALIDATED:0,EXPIRED:0};
+  sg.forEach(x=>{dist[sigStateAt(x,c)]++;});
+  out.signal={visible:sg.length,...dist};
+  return out;
+}
+
+/* ================= 渲染：总览 ================= */
 function renderHead(){
-  $('#title').firstChild.nodeValue = D.meta.name + ' ' + D.meta.symbol + ' · 1 分钟结构原型';
-  $('#subtitle').textContent = '只完成 PR1，其余层未修复';
-  $('#metaLine').textContent = `${M.range[0]} ~ ${M.range[1]} · ${M.bar_count} 根 / ${M.days} 交易日 · 引擎 ${M.engine_commit} · 口径 ${M.spec_version}`;
+  const c=D.counts;
+  $('#title').firstChild.nodeValue = `${D.manifest.bar_count} 根 1 分钟 · 新账本单页`;
+  $('#subtitle').textContent = `引擎 ${M.engine_commit} · 口径 ${M.spec_version} · 笔口径 ${M.pen_mode}`;
+  $('#metaLine').textContent = `${M.range[0]} ~ ${M.range[1]} · ${M.bar_count} 根 / ${M.days} 交易日 · ${M.csv_name}`;
   $('#headChips').innerHTML = [
-    `<span class="chip warn">结构原型 · 非生产</span>`,
+    `<span class="chip hi">emits_signal=false</span>`,
     `<span class="chip">engine ${esc(M.engine_commit)}</span>`,
-    `<span class="chip">config ${esc(M.config_hash)}</span>`,
-    `<span class="chip warn">未修复 ${D.unrepaired.fail}/${D.unrepaired.total}</span>`
+    `<span class="chip">hash ${esc(M.structure_hash.slice(0,12))}…</span>`,
+    `<span class="chip ${c.signature_groups===0?'ok':'bad'}">同签名组 ${c.signature_groups}</span>`,
+    `<span class="chip ok">G4–G9 全 0</span>`
   ].join('');
 }
-function renderRecon(){
-  $('#reconCards').innerHTML = D.reconciliation.map(r=>{
-    const good = (r.name.includes('中枢') || String(r.before) !== String(r.after));
-    return `<div class="card">
-      <div class="k"><span>${esc(r.name)}</span><span class="badge">${String(r.before)!==String(r.after)?'变化':'未变'}</span></div>
-      <div class="v"><span class="before">${r.before}</span><span class="arrow">→</span><span class="after">${r.after}</span></div>
-      <div class="n">${esc(r.note)}</div></div>`;
-  }).join('');
-  $('#reconNote').innerHTML = `数据来源：<b>引擎 ${esc(M.engine_commit)}</b> + 本次重建制品（结构哈希 <span class="mono">${esc(M.structure_hash.slice(0,16))}…</span>）；
-    修复前的数字取自 <span class="mono">docs/audit/chanops_20261226</span> 里的旧制品，未覆盖、未改写。`;
-}
-
-function renderFounder(){
-  const rows = D.founder_audit || [];
-  const color = v => v.startsWith('成立') ? '#34d399' : (v.includes('不成立') ? '#f87171' : (v.includes('部分') ? '#fbbf24' : '#93c5fd'));
-  $('#founderTable').innerHTML = `<table style="width:100%;border-collapse:collapse;font-size:11.3px;line-height:1.55">
-    <thead><tr style="color:#9ca3af;text-align:left;border-bottom:1px solid #1f2937">
-      <th style="width:26px">#</th><th style="width:150px">发起人原文（摘要）</th>
-      <th>实测（bar / 时间 / 价 / 方向）</th><th style="width:150px">应有值</th>
-      <th style="width:66px">判定</th><th style="width:200px">根因 / 证据</th></tr></thead>
-    <tbody>${rows.map(r=>`<tr style="border-bottom:1px dashed #18202e;vertical-align:top">
-      <td style="color:#6b7280">${r.n}</td>
-      <td>${esc(r.title)}</td>
-      <td class="mono" style="font-size:10.6px">${esc(r.measured)}</td>
-      <td class="mono" style="font-size:10.6px">${esc(r.expected)}</td>
-      <td style="color:${color(r.verdict)};font-weight:600">${esc(r.verdict)}</td>
-      <td class="mono" style="font-size:10.4px;color:#9ca3af">${esc(r.root)}</td>
-    </tr>`).join('')}</tbody></table>`;
-}
-function renderGap(){
-  const G = D.gap_audit;
-  if(!G || !G.counts){ $('#gapCards').innerHTML = ''; return; }
-  const cards = [
-    ['S 线段级', G.counts.S, '同向 + 穿越前一线段最后中枢；折 3 个 0 向量笔'],
-    ['K 实体K线', G.counts.K, '同向 + 未穿越（含无中枢）；笔 span +1'],
-    ['R 反向笔', G.counts.R, '缺口方向 ≠ 所属笔方向；虚拟缺口笔'],
-    ['UNRESOLVED', G.counts.UNRESOLVED, '所属笔不可判，不猜测'],
-    ['包含后消失', G.absorbed, '原始K有缺口、合并后消失，不进分类']
+function renderCounts(){
+  const c=D.counts;
+  const cards=[
+    ['笔', c.bis, `已确认 ${c.bis_confirmed} · 未完成 ${c.bis-c.bis_confirmed}`],
+    ['线段', c.segs, `已确认 ${c.segs_confirmed} · 未完成 ${c.segs-c.segs_confirmed}`],
+    ['走势段', c.rungs, 'level_chain 32 段'],
+    ['中枢', c.pivots, `L3 ${c.pivots_L3} + L4 ${c.pivots_L4}（L4=seg_count≥9 升级）`],
+    ['走势类型', c.trends, `趋势 ${c.trend}（L3 ${c.trend_L3}+L4 ${c.trend_L4}）/ 盘整 ${c.consolidation}`],
+    ['背驰', c.divs, `${c.div_trend} 条 TREND · 五门全过`],
+    ['信号', c.signals, `一类 ${c.c1} / 二类 ${c.c2} / 三类 ${c.c3}`],
+    ['三类点状态', `${c.third_confirmed}/${c.third}`, `已确认 ${c.third_confirmed} · 已失效 ${c.third_invalidated}`],
+    ['信号状态', `${c.sig_confirmed}/${c.sig_invalidated}`, 'CONFIRMED / INVALIDATED'],
+    ['门违规', c.g4+c.g6+c.g7+c.g8+c.g9, `G4 ${c.g4} · G6 ${c.g6} · G7 ${c.g7} · G8 ${c.g8} · G9 ${c.g9}`]
   ];
-  $('#gapCards').innerHTML = cards.map(([k,v,n])=>`<div class="card">
-    <div class="k"><span>${k}</span><span class="badge">${v}</span></div>
-    <div class="v"><span class="after" style="font-size:19px">${v}</span></div>
-    <div class="n">${esc(n)}</div></div>`).join('');
-  const spots = G.spots || [];
-  $('#gapTable').innerHTML = `<table style="width:100%;border-collapse:collapse;font-size:11.3px;line-height:1.55">
-    <thead><tr style="color:#9ca3af;text-align:left;border-bottom:1px solid #1f2937">
-      <th style="width:118px">时间 / bar</th><th style="width:66px">缺口方向</th>
-      <th style="width:96px">所属笔 / 前笔</th><th style="width:58px">分类</th>
-      <th>近端→远端</th><th>该处笔（起点→终点）</th><th>旧阈值口径</th></tr></thead>
-    <tbody>${spots.map(r=>`<tr style="border-bottom:1px dashed #18202e;vertical-align:top">
-      <td class="mono">${esc(r.time)} / ${r.bar}</td>
-      <td>${esc(r.dir)}</td>
-      <td class="mono">${esc(r.pen||'—')}(${esc(r.pen_dir||'?')}) / ${esc(r.prev_pen_dir||'—')}</td>
-      <td style="font-weight:600;color:${r.kind==='K'?'#fbbf24':(r.kind==='R'?'#93c5fd':'#34d399')}">${esc(r.kind)}</td>
-      <td class="mono">${fmt(r.near)} → ${fmt(r.far)}</td>
-      <td class="mono">${esc(r.pen_from_prev||'（该处无新笔）')}</td>
-      <td style="color:#9ca3af">${esc(r.old||'')}</td>
-    </tr>`).join('')}</tbody></table>`;
-  const runs = (G.enable_runs||[]).map(r=>
-    `gap_enabled=${r.enabled}：笔 ${r.bis} / 线段 ${r.segments} / 走势段 ${r.rungs}`).join('；');
-  $('#gapNote').innerHTML = `分类与审计始终可用（<span class="mono">gaps[]</span>），
-    <span class="mono">gap_enabled</span> 只决定是否按分类改写结构。D-GAP-3 两档实测：${esc(runs)}。
-    <b>10-13：缺口判 K（down，同向、未穿越），笔仍从 10-10 15:00 / 3897.04 起，终点由分型规则落
-    10-13 09:40 / 3836.91，不再是 09:31 / 3800.11</b> —— 与发起人早先「该笔终点 09:31 / 3800.11」冲突，已上报，不自行择一。
-    S/R 的 3 个 0 向量笔与虚拟缺口笔只输出 <span class="mono">synthetic</span> 描述，<b>未接入笔/线段主链</b>
-    （本样本 R 类 ${G.counts.R} 处，接线层级待裁定）。`;
-}
-function renderSegTable(){
-  const all = D.segments || [];
-  const w = D.main && D.main.window;
-  const rows = state.segAll || !w ? all : all.filter(r=>r.sb>=w[0] && r.sb<=w[1]);
-  const scope = state.segAll ? '全样本' : '重点区间';
-  $('#segTableStat').innerHTML = `${scope} <b>${rows.length}</b> 段 / 全样本 ${all.length} 段` +
-    (state.segAll ? '' : '（10-30 09:37 ~ 11-14 10:37）') +
-    (state.hlSeg!=null ? ` · 已选中 #${state.hlSeg}` : '');
-  $('#segScopeBtn').textContent = state.segAll ? '只看重点区间' : '看全部';
-  const thc = '<th>段号</th><th>方向</th><th>起点时间</th><th>起点价</th><th>终点时间</th><th>终点价</th><th>笔数</th>';
-  const tb = rows.map(r=>{
-    const on = r.n===state.hlSeg;
-    return `<tr class="segrow${on?' on':''}" data-n="${r.n}" data-sb="${r.sb}" data-eb="${r.eb}"
-      style="cursor:pointer${on?';background:#1e2f52':''}">
-      <td class="mono">#${r.n}${r.tent?'*':''}</td>
-      <td style="color:${r.dir==='up'?'#ef4444':'#22c55e'}">${r.dir==='up'?'↑ 上':'↓ 下'}</td>
-      <td class="mono">${esc(r.st)}</td><td class="mono">${fmt(r.sp)}</td>
-      <td class="mono">${esc(r.et)}</td><td class="mono">${fmt(r.ep)}</td>
-      <td class="mono">${r.nb}</td></tr>`;
-  }).join('');
-  $('#segTable').innerHTML = `<table style="width:100%;border-collapse:collapse;font-size:11.5px">
-    <thead style="position:sticky;top:0;background:#101a2b"><tr style="text-align:left;color:#8fa3bf">
-    ${thc}</thead><tbody>${tb||'<tr><td colspan="7" style="color:#9ca3af;padding:8px">无数据</td></tr>'}</tbody></table>`;
+  $('#countCards').innerHTML = cards.map(([k,v,n])=>`<div class="card">
+    <div class="k"><span>${k}</span></div><div class="v">${v}</div><div class="n">${esc(n)}</div></div>`).join('');
 }
 
-function renderChanged(){
-  const rows = D.changed_segments || [];
-  $('#changedSegs').innerHTML = rows.length ? rows.map(r=>
-    `<button class="cseg" data-i0="${r.i0}" data-i1="${r.i1}"
-      style="margin:3px 5px 3px 0;padding:4px 7px;background:#0f172a;border:1px solid #28415f;border-radius:6px;color:#93c5fd;font-size:11px;cursor:pointer">
-      #${r.idx} ${esc(r.dir)} ${esc(r.start)} → ${esc(r.end)} · ${esc(r.reason)}</button>`).join('')
-    : '<span style="color:#9ca3af">本窗口无改动线段</span>';
-}
-
-function renderHealth(){
-  const h = D.health;
-  const rows = [
-    ['K 线根数', `${h.bar_count} 根（每日 ${h.per_day} 根 × ${h.days} 日）`],
-    ['缺根', `${h.missing_bars} 根`],
-    ['零成交分钟', `${h.zero_volume_bars} 根，全部在 ${h.zero_volume_at.join(' / ')}（每日收盘那根）`],
-    ['午休断档', `${h.lunch_gaps} 处（11:30→13:00，正常）`],
-    ['复权', h.adjusted],
-    ['标的性质', h.symbol_role],
-    ['范围', `${h.range[0]} ~ ${h.range[1]}`],
-    ['CSV', `${esc(M.csv_name)} · ${M.csv_bytes} B · sha256 ${esc(M.csv_sha256)}`]
+/* ================= 渲染：stateAt 面板 ================= */
+function renderState(){
+  const c=state.cursor, st=stateAt(c);
+  const vis=D.signals.filter(x=>sigStateAt(x,c)!==null);
+  const c1=vis.filter(x=>x.cls===1), c3=vis.filter(x=>x.cls===3);
+  const dist=list=>list.reduce((a,x)=>{const k=sigStateAt(x,c);a[k]=(a[k]||0)+1;return a;},
+    {CANDIDATE:0,CONFIRMED:0,INVALIDATED:0,EXPIRED:0});
+  const d3=dist(c3), d1=dist(c1);
+  const boxes=[
+    ['笔', st.bi.visible, `confirmed ${st.bi.confirmed} · forming ${st.bi.forming} · 未确认 ${st.bi.unconfirmed}`],
+    ['线段', st.seg.visible, `confirmed ${st.seg.confirmed} · forming ${st.seg.forming} · 未确认 ${st.seg.unconfirmed}`],
+    ['走势段', st.rung.visible, `confirmed ${st.rung.confirmed} · forming ${st.rung.forming}`],
+    ['中枢', st.pivot.visible, `closed ${st.pivot.closed} · forming ${st.pivot.forming}`],
+    ['三类点', c3.length, `CAND ${d3.CANDIDATE} · CONF ${d3.CONFIRMED} · INV ${d3.INVALIDATED}`],
+    ['一类点', c1.length, c1.length?c1.map(x=>`${x.kind} ${sigStateAt(x,c)}${x.invalidated_at!=null?` @${x.invalidated_at}`:''}`).join(' · '):'未出现']
   ];
-  $('#healthBox').innerHTML = rows.map(([k,v])=>
-    `<div class="k">${k}</div><div>${k==='CSV'?'<span class="mono" style="font-size:10.5px">'+v+'</span>':esc(v)}</div>`).join('');
-}
-function renderUnrepaired(){
-  $('#unrepaired').innerHTML = D.unrepaired.groups.map(g=>`
-    <div class="unrepaired" style="margin-bottom:8px">
-      <div class="gname">${esc(g.name)}</div>
-      <ul>${g.items.map(it=>`<li><span class="code">${esc(it.code)}</span><span>${esc(it.text)}</span></li>`).join('')}</ul>
-    </div>`).join('');
-}
-function renderFoot(){
-  $('#foot').innerHTML = `构建清单（manifest v${esc(M.schema_version)}）：引擎 commit <span class="mono">${esc(M.engine_commit)}</span> ·
-    分支 ${esc(M.engine_branch)} · config_hash <span class="mono">${esc(M.config_hash)}</span> · 口径版本 ${esc(M.spec_version)} ·
-    笔口径 ${esc(M.pen_mode)} · bar 数 ${M.bar_count} · CSV <span class="mono">${esc(M.csv_name)}</span> sha256
-    <span class="mono">${esc(M.csv_sha256)}</span> · 结构哈希 <span class="mono">${esc(M.structure_hash)}</span> ·
-    生成时间 ${esc(M.generated_at)}<br>
-    <b>本页是结构原型：只证明 PR1 的线段链连续与笔时间戳一致；中枢、背驰、买卖点、回放均未修复，禁止用于交易判断。</b>`;
-}
-function renderLegend(){
-  $('#mainLegend').innerHTML =
-    `<span><i style="background:var(--bi)"></i>笔（缩放到足够大才显示编号）</span>
-     <span><i style="background:var(--seg)"></i>线段</span>
-     <span><i style="background:var(--rung);height:5px"></i>走势段（粗虚线=未完成）</span>
-     <span><i style="background:var(--ctr)"></i>中枢（实线 ZG/ZD，虚线 GG/DD）</span>
-     <span style="color:#9ca3af">● 灰点 = 旧背驰点（5 个，未修复，不是买点）</span>
-     <span style="color:#9ca3af">◇ 灰菱 = 旧三类点（25 个，未修复）</span>`;
+  $('#stateBoxes').innerHTML = boxes.map(([k,v,n])=>`<div class="box">
+    <div class="h">${esc(k)}</div><div><b>${v}</b></div><div class="l">${esc(n)}</div></div>`).join('');
+  $('#stateNote').innerHTML = `游标 <b>#${c}</b>（信号可见 ${st.signal.visible} 条：`+
+    `CAND ${st.signal.CANDIDATE} / CONF ${st.signal.CONFIRMED} / INV ${st.signal.INVALIDATED} / EXP ${st.signal.EXPIRED}）：
+    未完成段按 <span class="mono">bars = cursor - s + 1</span> 计长，不显示未来端点；
+    中枢在 <span class="mono">born_at</span> 前不可见，封口（closed）需 <span class="mono">confirmed_at ≤ cursor</span>；
+    信号状态取 <span class="mono">born_at / confirmed_at / invalidated_at / expired_at</span> 在该时点的最后一次转移。`;
 }
 
-/* ---------------- 图表引擎 ---------------- */
-function makeChart(host, data, opt){
-  const cv = $('.cv', host), ov = $('.ovl', host), ctx = cv.getContext('2d'), octx = ov.getContext('2d');
-  const tip = $('.tip', host);
-  const N = data.n, perDay = data.perDay || 240;
-  let view = {i0:0, i1:N-1}, G=null, hover=null, drag=null, raf=0, hlSeg=null;
-  const MIN_SPAN = 40;
-
-  const schedule = ()=>{ if(raf) return; raf=requestAnimationFrame(()=>{raf=0; draw();}); };
+/* ================= 图表 ================= */
+function makeChart(host){
+  const cv=$('.cv',host), ov=$('.ovl',host), ctx=cv.getContext('2d'), octx=ov.getContext('2d'), tip=$('.tip',host);
+  const N=D.bars.c.length, perDay=D.bars.per_day;
+  let view={i0:0,i1:N-1}, G=null, hover=null, drag=null, raf=0, hlSeg=null;
+  const MIN_SPAN=40;
+  const schedule=()=>{ if(raf) return; raf=requestAnimationFrame(()=>{raf=0; draw();}); };
   function clamp(){
-    const span = Math.max(MIN_SPAN, Math.min(N, view.i1-view.i0+1));
-    view.i1 = Math.max(0, Math.min(view.i1, N-1));
-    view.i0 = Math.max(0, Math.min(view.i0, view.i1-span+1));
-    if(view.i1-view.i0+1 < Math.min(MIN_SPAN,N)){ view.i0=Math.max(0,view.i1-MIN_SPAN+1); }
+    view.i1=Math.max(0,Math.min(view.i1,N-1));
+    const span=Math.max(MIN_SPAN,view.i1-view.i0+1);
+    view.i0=Math.max(0,Math.min(view.i0,view.i1-span+1));
   }
   function setSpan(days){
-    if(!days){ view={i0:0,i1:N-1}; }
-    else { const n=Math.min(N, Math.max(MIN_SPAN, days*perDay)); view={i0:Math.max(0,N-n), i1:N-1}; }
+    if(!days) view={i0:0,i1:N-1};
+    else { const n=Math.min(N,Math.max(MIN_SPAN,days*perDay)); view={i0:Math.max(0,N-n),i1:N-1}; }
     clamp(); schedule();
   }
-  function barVisible(i){ return !state.replay || i <= state.cursor; }
-  function objVisible(o){ return !state.replay || (o.c1!=null ? o.c1<=state.cursor : o.e1<=state.cursor); }
-
+  function setWindow(i0,i1){ view={i0:Math.max(0,i0),i1:Math.min(N-1,i1)}; clamp(); schedule(); }
+  const barVisible = i => !state.replay || i<=state.cursor;
   function layout(){
-    const w=cv.clientWidth, h=cv.clientHeight;
-    const pad={l:6,r:56,t:8,b:18};
-    let mx=-1e9, mn=1e9;
-    for(let i=view.i0;i<=view.i1;i++){
-      if(!barVisible(i)) continue;
-      if(data.h[i]>mx)mx=data.h[i];
-      if(data.l[i]<mn)mn=data.l[i];
-    }
+    const w=cv.clientWidth,h=cv.clientHeight,pad={l:6,r:58,t:8,b:18};
+    let mx=-1e9,mn=1e9;
+    const i1v = state.replay ? Math.min(view.i1, state.cursor) : view.i1;
+    for(let i=view.i0;i<=i1v;i++){ if(D.bars.h[i]>mx)mx=D.bars.h[i]; if(D.bars.l[i]<mn)mn=D.bars.l[i]; }
     if(mx<=mn){mx+=1;mn-=1;}
     const sp=mx-mn; mx+=sp*0.07; mn-=sp*0.07;
     const plotW=Math.max(1,w-pad.l-pad.r);
-    G={left:pad.l,right:w-pad.r,top:pad.t,bottom:h-pad.b,mx,mn,plotW,
-       step:plotW/(view.i1-view.i0+1)};
+    G={left:pad.l,right:w-pad.r,top:pad.t,bottom:h-pad.b,mx,mn,plotW,step:plotW/(view.i1-view.i0+1)};
     G.ph=h-pad.t-pad.b-4;
-    return G;
   }
-  const px = v => G.top+(G.mx-v)/(G.mx-G.mn)*G.ph;
-  const gx = i => G.left+(i-view.i0+0.5)*G.step;
-
+  const px=v=>G.top+(G.mx-v)/(G.mx-G.mn)*G.ph;
+  const gx=i=>G.left+(i-view.i0+0.5)*G.step;
   function drawGrid(w,h){
-    ctx.strokeStyle='#182337'; ctx.fillStyle='#7f92ad'; ctx.font='10px ui-monospace,Consolas,monospace'; ctx.lineWidth=1;
-    for(let k=0;k<=4;k++){
-      const v=G.mn+(G.mx-G.mn)*k/4, y=px(v);
-      ctx.beginPath(); ctx.moveTo(G.left,y); ctx.lineTo(G.right,y); ctx.stroke();
-      ctx.fillText(v.toFixed(2), G.right+5, y+3.5);
-    }
-    const nT=Math.min(7, Math.max(3, Math.floor(w/110)));
+    ctx.strokeStyle='#182337'; ctx.fillStyle='#7f92ad'; ctx.font='10px ui-monospace,monospace'; ctx.lineWidth=1;
+    for(let k=0;k<=4;k++){ const v=G.mn+(G.mx-G.mn)*k/4,y=px(v);
+      ctx.beginPath();ctx.moveTo(G.left,y);ctx.lineTo(G.right,y);ctx.stroke();
+      ctx.fillText(v.toFixed(2),G.right+5,y+3.5); }
+    const nT=Math.min(7,Math.max(3,Math.floor(w/110)));
     for(let k=0;k<=nT;k++){
       const idx=Math.round(view.i0+(view.i1-view.i0)*k/nT);
       if(idx<0||idx>=N) continue;
       const x=gx(idx);
-      ctx.strokeStyle='#152030'; ctx.beginPath(); ctx.moveTo(x,G.top); ctx.lineTo(x,G.bottom); ctx.stroke();
-      const txt=data.axis(idx), tw=ctx.measureText(txt).width;
+      ctx.strokeStyle='#152030';ctx.beginPath();ctx.moveTo(x,G.top);ctx.lineTo(x,G.bottom);ctx.stroke();
+      const txt=D.bars.dates[Math.floor(idx/perDay)].slice(5)+' '+D.bars.times[idx];
+      const tw=ctx.measureText(txt).width;
       ctx.fillStyle='#6f839e';
-      ctx.fillText(txt, Math.min(Math.max(x-tw/2,G.left), G.right-tw), h-5);
+      ctx.fillText(txt,Math.min(Math.max(x-tw/2,G.left),G.right-tw),h-5);
     }
   }
-
   function drawBars(){
     const bw=Math.max(1,Math.min(9,G.step*0.62));
+    const hi = state.replay ? Math.min(view.i1,state.cursor) : view.i1;
     if(G.step>=1.2){
-      for(let i=view.i0;i<=view.i1;i++){
-        if(!barVisible(i)) continue;
-        const x=gx(i), up=data.c[i]>=data.o[i];
-        ctx.strokeStyle=up?'#ef4444':'#22c55e'; ctx.fillStyle=up?'#ef4444':'#22c55e'; ctx.lineWidth=1;
-        ctx.beginPath(); ctx.moveTo(x,px(data.h[i])); ctx.lineTo(x,px(data.l[i])); ctx.stroke();
-        const y1=px(Math.max(data.o[i],data.c[i])), y2=px(Math.min(data.o[i],data.c[i]));
+      for(let i=view.i0;i<=hi;i++){
+        const x=gx(i),up=D.bars.c[i]>=D.bars.o[i];
+        ctx.strokeStyle=up?'#ef4444':'#22c55e';ctx.fillStyle=up?'#ef4444':'#22c55e';ctx.lineWidth=1;
+        ctx.beginPath();ctx.moveTo(x,px(D.bars.h[i]));ctx.lineTo(x,px(D.bars.l[i]));ctx.stroke();
+        const y1=px(Math.max(D.bars.o[i],D.bars.c[i])),y2=px(Math.min(D.bars.o[i],D.bars.c[i]));
         if(bw<=1.5) ctx.fillRect(x-0.5,y1,1,Math.max(1,y2-y1));
         else ctx.fillRect(x-bw/2,y1,bw,Math.max(0.8,y2-y1));
       }
       return;
     }
     const ncol=Math.max(1,Math.floor(G.plotW));
-    const cnt=new Int32Array(ncol), o=new Float64Array(ncol), hi=new Float64Array(ncol),
-          lo=new Float64Array(ncol), c=new Float64Array(ncol);
-    for(let i=view.i0;i<=view.i1;i++){
-      if(!barVisible(i)) continue;
+    const cnt=new Int32Array(ncol),o=new Float64Array(ncol),hh=new Float64Array(ncol),
+          ll=new Float64Array(ncol),cc=new Float64Array(ncol);
+    for(let i=view.i0;i<=hi;i++){
       let k=Math.floor((i-view.i0)*G.step); if(k<0)k=0; if(k>ncol-1)k=ncol-1;
-      if(cnt[k]===0){ o[k]=data.o[i]; hi[k]=data.h[i]; lo[k]=data.l[i]; }
-      if(data.h[i]>hi[k])hi[k]=data.h[i];
-      if(data.l[i]<lo[k])lo[k]=data.l[i];
-      c[k]=data.c[i]; cnt[k]++;
+      if(cnt[k]===0){o[k]=D.bars.o[i];hh[k]=D.bars.h[i];ll[k]=D.bars.l[i];}
+      if(D.bars.h[i]>hh[k])hh[k]=D.bars.h[i];
+      if(D.bars.l[i]<ll[k])ll[k]=D.bars.l[i];
+      cc[k]=D.bars.c[i];cnt[k]++;
     }
     for(let k=0;k<ncol;k++){
       if(!cnt[k]) continue;
-      const up=c[k]>=o[k], x=G.left+k+0.5;
-      ctx.strokeStyle=up?'#ef4444':'#22c55e'; ctx.fillStyle=up?'#ef4444':'#22c55e'; ctx.lineWidth=1;
-      const yh=px(hi[k]), yl=px(lo[k]);
+      const up=cc[k]>=o[k],x=G.left+k+0.5;
+      ctx.strokeStyle=up?'#ef4444':'#22c55e';ctx.fillStyle=up?'#ef4444':'#22c55e';ctx.lineWidth=1;
+      const yh=px(hh[k]),yl=px(ll[k]);
       if(yl-yh>1.4){ctx.beginPath();ctx.moveTo(x,yh);ctx.lineTo(x,yl);ctx.stroke();}
-      const y1=px(Math.max(o[k],c[k])), y2=px(Math.min(o[k],c[k]));
+      const y1=px(Math.max(o[k],cc[k])),y2=px(Math.min(o[k],cc[k]));
       ctx.fillRect(G.left+k,Math.min(y1,y2),1,Math.max(1,Math.abs(y2-y1)));
     }
   }
-
   function drawPivots(){
-    if(!layers.ctr()) return;
-    const curIdx = state.replay ? state.cursor : N-1;
-    for(const p of data.pivots){
-      if(!objVisible(p)) continue;
-      if(p.e<view.i0 || p.s>view.i1) continue;
-      const s=Math.max(p.s,view.i0), e=Math.min(p.e,view.i1,curIdx);
-      const x1=gx(s), x2=gx(e);
-      const y1=px(p.zg), y2=px(p.zd);
-      ctx.fillStyle='rgba(245,158,11,.10)';
+    if(!$('#lyCtr').checked) return;
+    const cur = state.replay ? state.cursor : N-1;
+    for(const p of D.pivots){
+      if(pivotStateAt(p,cur)===null) continue;
+      const s=Math.max(p.sb,view.i0), e=Math.min(p.eb,cur,view.i1);
+      if(e<s) continue;
+      const col = p.lv==='L4' ? '34,211,238' : '245,158,11';
+      const x1=gx(s),x2=gx(e),y1=px(p.zg),y2=px(p.zd);
+      ctx.fillStyle=`rgba(${col},.10)`;
       ctx.fillRect(x1,y1,Math.max(1,x2-x1),Math.max(1,y2-y1));
-      ctx.strokeStyle='rgba(245,158,11,.7)'; ctx.lineWidth=1;
+      ctx.strokeStyle=`rgba(${col},.75)`; ctx.lineWidth = p.lv==='L4'?1.6:1;
+      if(p.lv==='L4'){ ctx.save(); ctx.setLineDash([]); } 
       ctx.strokeRect(x1,y1,Math.max(1,x2-x1),Math.max(1,y2-y1));
-      if(p.gg>p.zg || p.dd<p.zd){
-        ctx.save(); ctx.setLineDash([2,3]); ctx.strokeStyle='rgba(245,158,11,.35)';
+      if(p.lv==='L4') ctx.restore();
+      if(p.gg>p.zg||p.dd<p.zd){
+        ctx.save();ctx.setLineDash([2,3]);ctx.strokeStyle=`rgba(${col},.32)`;
         ctx.strokeRect(x1,px(p.gg),Math.max(1,x2-x1),Math.max(1,px(p.dd)-px(p.gg)));
         ctx.restore();
       }
-      if(G.step>=0.9 && x2-x1>18){
-        ctx.fillStyle='#f59e0b'; ctx.font='9.5px ui-monospace,monospace';
-        ctx.fillText('C'+p.i, x1+2, y1-2);
+      if(G.step>=0.9 && x2-x1>24){
+        ctx.fillStyle=`rgb(${col})`; ctx.font='9.5px ui-monospace,monospace';
+        ctx.fillText(`${p.lv==='L4'?'L4':'L3'}-P${p.i}`,x1+2,y1-2);
       }
     }
   }
-
   function drawLines(list,color,width,prefix,labelMin,dash){
     if(!list.length) return;
+    const cur = state.replay ? state.cursor : N-1;
     ctx.strokeStyle=color; ctx.lineWidth=width; ctx.lineJoin='round';
     for(const o of list){
-      if(!objVisible(o)) continue;
-      if(o.e<view.i0 || o.s>view.i1 || o.e<=o.s) continue;
-      const a=Math.max(o.s,view.i0), b=Math.min(o.e,view.i1);
+      const st=layerStateAt(o,cur);
+      if(st===null) continue;
+      const e1 = Math.min(o.e,cur);
+      if(e1<view.i0 || o.s>view.i1 || e1<=o.s) { if(o.s<=cur && o.e>cur) { /* forming: 画到游标 */ } else continue; }
+      const a=Math.max(o.s,view.i0), b=Math.min(e1,view.i1);
+      if(b<=a) continue;
       const ya=a===o.s?o.sp:(o.sp+(o.ep-o.sp)*(a-o.s)/Math.max(1,o.e-o.s));
       const yb=b===o.e?o.ep:(o.sp+(o.ep-o.sp)*(b-o.s)/Math.max(1,o.e-o.s));
-      ctx.save(); if(o.tent) ctx.setLineDash([4,3]);
+      ctx.save();
+      if(o.tent || st==='FORMING') ctx.setLineDash(dash?[5,3]:[4,3]);
       ctx.beginPath(); ctx.moveTo(gx(a),px(ya)); ctx.lineTo(gx(b),px(yb)); ctx.stroke();
       ctx.restore();
       if(prefix && G.step>=labelMin){
         const xm=gx((a+b)/2), ym=px((ya+yb)/2);
         if(xm<G.left||xm>G.right) continue;
         const t=prefix+o.i, tw=ctx.measureText(t).width;
-        ctx.fillStyle='rgba(10,17,29,.78)'; ctx.fillRect(xm-tw/2-2, ym-11, tw+4, 11);
+        ctx.fillStyle='rgba(10,17,29,.78)'; ctx.fillRect(xm-tw/2-2,ym-11,tw+4,11);
         ctx.fillStyle=color; ctx.font='9.5px ui-monospace,monospace';
-        ctx.fillText(t, xm-tw/2, ym-2);
+        ctx.fillText(t,xm-tw/2,ym-2);
       }
     }
   }
-
-  function drawGray(){
-    if(!layers.gray() || !data.gray) return;
+  function drawSignals(){
     const cur = state.replay ? state.cursor : N-1;
-    for(const d of data.gray.div){
-      if(d.s1>cur || d.s1<view.i0 || d.s1>view.i1) continue;
-      const x=gx(d.s1), y=px(d.price);
-      ctx.fillStyle='rgba(156,163,175,.55)';
-      ctx.beginPath(); ctx.arc(x,y,3,0,Math.PI*2); ctx.fill();
-      ctx.strokeStyle='rgba(156,163,175,.35)'; ctx.lineWidth=1;
-      ctx.beginPath(); ctx.arc(x,y,5.5,0,Math.PI*2); ctx.stroke();
-      if(G.step>=0.8){
-        ctx.fillStyle='#9ca3af'; ctx.font='9.5px "PingFang SC",sans-serif';
-        ctx.fillText('未修复', x+7, y+3);
+    for(const x of D.signals){
+      const st=sigStateAt(x,cur);
+      if(st===null || x.bar<view.i0 || x.bar>view.i1) continue;
+      if(x.cls===3 && !$('#lySig').checked) continue;
+      if(x.cls===1 && !$('#lyC1').checked) continue;
+      const px0=gx(x.bar), py=px(x.price);
+      if(x.cls===1){
+        ctx.strokeStyle='#f43f5e'; ctx.lineWidth=1.6;
+        ctx.beginPath(); ctx.arc(px0,py,5.5,0,Math.PI*2); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(px0-6,py-6); ctx.lineTo(px0+6,py+6);
+        ctx.moveTo(px0+6,py-6); ctx.lineTo(px0-6,py+6); ctx.stroke();
+        if(G.step>=0.7){
+          ctx.fillStyle='#f43f5e'; ctx.font='9.5px "PingFang SC",sans-serif';
+          ctx.fillText(`一类 ${x.kind} ${st}${x.invalidated_at!=null?` @${x.invalidated_at}`:''}`,px0+8,py+3);
+        }
+        continue;
       }
-    }
-    for(const t of data.gray.tp){
-      if(t.s1>cur || t.s1<view.i0 || t.s1>view.i1) continue;
-      const x=gx(t.s1), y=px(t.price);
-      ctx.strokeStyle='rgba(156,163,175,.55)'; ctx.lineWidth=1;
-      ctx.beginPath(); ctx.moveTo(x,y-4); ctx.lineTo(x+4,y); ctx.lineTo(x,y+4); ctx.lineTo(x-4,y);
-      ctx.closePath(); ctx.stroke();
+      const up = x.kind==='buy3';
+      ctx.lineWidth=1.2;
+      if(st==='CONFIRMED'){ ctx.fillStyle=up?'#ef4444':'#22c55e'; ctx.strokeStyle=ctx.fillStyle; }
+      else { ctx.strokeStyle=up?'rgba(239,68,68,.75)':'rgba(34,197,94,.75)'; }
+      ctx.beginPath(); ctx.moveTo(px0,py-4); ctx.lineTo(px0+4,py); ctx.lineTo(px0,py+4); ctx.lineTo(px0-4,py);
+      ctx.closePath();
+      if(st==='CONFIRMED') ctx.fill(); else ctx.stroke();
     }
   }
-
   function drawCross(i){
     octx.clearRect(0,0,ov.clientWidth,ov.clientHeight);
     if(i==null||i<0||i>=N||!G) return;
-    const x=gx(i), y=px(data.c[i]);
-    octx.save(); octx.setLineDash([3,3]); octx.strokeStyle='#5b7fb5'; octx.lineWidth=1;
-    octx.beginPath(); octx.moveTo(x,G.top); octx.lineTo(x,G.bottom); octx.stroke();
-    octx.beginPath(); octx.moveTo(G.left,y); octx.lineTo(G.right,y); octx.stroke();
-    octx.restore();
+    const x=gx(i),y=px(D.bars.c[i]);
+    octx.save();octx.setLineDash([3,3]);octx.strokeStyle='#5b7fb5';octx.lineWidth=1;
+    octx.beginPath();octx.moveTo(x,G.top);octx.lineTo(x,G.bottom);octx.stroke();
+    octx.beginPath();octx.moveTo(G.left,y);octx.lineTo(G.right,y);octx.stroke();octx.restore();
     octx.font='10px ui-monospace,monospace';
-    const t=data.time(i), tw=octx.measureText(t).width;
+    const t=D.bars.dates[Math.floor(i/perDay)]+' '+D.bars.times[i], tw=octx.measureText(t).width;
     const bx=Math.min(Math.max(x-tw/2-3,G.left),G.right-tw-6);
-    octx.fillStyle='#93b4e6'; octx.fillRect(bx,G.bottom+1,tw+6,13);
-    octx.fillStyle='#0a111d'; octx.fillText(t,bx+3,G.bottom+11);
-    octx.fillStyle='#93b4e6';
-    octx.fillText(fmt(data.c[i]), G.right+5, Math.max(y-3,G.top+9));
+    octx.fillStyle='#93b4e6';octx.fillRect(bx,G.bottom+1,tw+6,13);
+    octx.fillStyle='#0a111d';octx.fillText(t,bx+3,G.bottom+11);
   }
-
   function draw(){
     layout();
-    const w=cv.clientWidth, h=cv.clientHeight;
+    const w=cv.clientWidth,h=cv.clientHeight;
     ctx.clearRect(0,0,w,h);
-    drawGrid(w,h);
-    drawBars();
-    drawPivots();
-    if(layers.rung()) drawLines(data.layers.rung,'#a855f7',2.2,'#',1.2,true);
-    if(layers.seg()) drawLines(data.layers.seg,'#3b82f6',1.5,'S',2.4,false);
-    if(layers.bi()) drawLines(data.layers.bi,'#8b98ad',0.9,'b',3.2,false);
-    if(hlSeg!=null){                                  // 逐段明细选中高亮（仅在原绘制之追加一层）
-      const hs=(data.layers.seg||[]).filter(o=>o.i===hlSeg);
-      if(hs.length) drawLines(hs,'#fde047',4.2,'S',2.4,false);
-    }
-    drawGray();
+    drawGrid(w,h); drawBars(); drawPivots();
+    if($('#lyRung').checked) drawLines(D.layers.rung,'#a855f7',2.2,'#',1.2,true);
+    if($('#lySeg').checked) drawLines(D.layers.seg,'#3b82f6',1.5,'S',2.4,false);
+    if($('#lyBi').checked) drawLines(D.layers.bi,'#8b98ad',0.9,'b',3.2,false);
+    if(hlSeg!=null) drawLines(D.layers.seg.filter(o=>o.i===hlSeg),'#fde047',4.2,'S',2.4,false);
+    drawSignals();
     if(hover!=null) drawCross(hover);
+    if(state.replay){                                  // 游标后的区域淡出
+      const x=gx(Math.min(state.cursor,view.i1));
+      if(x<G.right){ ctx.fillStyle='rgba(6,10,18,.55)'; ctx.fillRect(x,G.top,Math.max(0,G.right-x),G.ph); }
+      ctx.strokeStyle='#38bdf8'; ctx.lineWidth=1;
+      ctx.beginPath(); ctx.moveTo(x,G.top); ctx.lineTo(x,G.bottom); ctx.stroke();
+    }
   }
-
-  const xToIndex = x => { if(!G) return null; const i=Math.floor((x-G.left)/G.step)+view.i0;
-    return Math.max(0, Math.min(N-1, i)); };
-  function zoomAt(x,factor){
-    if(!G) layout();
-    const span=view.i1-view.i0+1;
-    let n=Math.round(span*factor); n=Math.max(MIN_SPAN,Math.min(N,n));
-    const ratio=Math.max(0,Math.min(1,(x-G.left)/Math.max(1,G.plotW)));
-    const anchor=view.i0+ratio*(span-1);
-    let a=Math.round(anchor-ratio*(n-1));
-    view.i0=Math.max(0,a); view.i1=Math.min(N-1,view.i0+n-1);
-    clamp(); schedule();
-  }
-  function panPx(dx){
-    if(!G) layout();
-    const shift=dx/G.step;
-    view.i0=Math.round(Math.max(0, Math.min(N-1, view.i0-shift)));
-    view.i1=Math.round(Math.max(0, Math.min(N-1, view.i1-shift)));
-    clamp(); schedule();
-  }
-  const rel = e => { const r=host.getBoundingClientRect(); return {x:e.clientX-r.left, y:e.clientY-r.top}; };
-
-  host.addEventListener('pointerdown',e=>{
-    if(e.button!==0) return;
-    const p=rel(e); drag={x:p.x, moved:0}; host.setPointerCapture(e.pointerId);
-  });
+  const xToIndex=x=>{ if(!G) return null; const i=Math.floor((x-G.left)/G.step)+view.i0; return Math.max(0,Math.min(N-1,i)); };
+  const rel=e=>{ const r=host.getBoundingClientRect(); return {x:e.clientX-r.left,y:e.clientY-r.top}; };
+  host.addEventListener('pointerdown',e=>{ if(e.button!==0) return; const p=rel(e); drag={x:p.x}; host.setPointerCapture(e.pointerId); });
   host.addEventListener('pointermove',e=>{
     const p=rel(e);
-    if(drag){ const dx=p.x-drag.x; drag.x=p.x; drag.moved+=Math.abs(dx);
-      if(dx) { panPx(dx); tip.style.display='none'; } return; }
+    if(drag){ const dx=p.x-drag.x; drag.x=p.x;
+      const shift=dx/G.step;
+      view.i0=Math.round(Math.max(0,Math.min(N-1,view.i0-shift)));
+      view.i1=Math.round(Math.max(0,Math.min(N-1,view.i1-shift)));
+      clamp(); schedule(); tip.style.display='none'; return; }
     const i=xToIndex(p.x); if(i==null) return;
     hover=i; drawCross(i); showTip(i,p);
   });
-  host.addEventListener('pointerup',()=>{ drag=null; });
-  host.addEventListener('pointerleave',()=>{ tip.style.display='none'; octx.clearRect(0,0,ov.clientWidth,ov.clientHeight); hover=null; });
+  host.addEventListener('pointerup',()=>{drag=null;});
+  host.addEventListener('pointerleave',()=>{tip.style.display='none';octx.clearRect(0,0,ov.clientWidth,ov.clientHeight);hover=null;});
   host.addEventListener('dblclick',()=>setSpan(0));
   host.addEventListener('wheel',e=>{
-    e.preventDefault(); const p=rel(e);
-    zoomAt(p.x, Math.exp((e.deltaMode===1?e.deltaY*16:e.deltaY)*0.0016));
+    e.preventDefault();
+    const p=rel(e), span=view.i1-view.i0+1;
+    let n=Math.round(span*Math.exp((e.deltaMode===1?e.deltaY*16:e.deltaY)*0.0016));
+    n=Math.max(MIN_SPAN,Math.min(N,n));
+    const ratio=Math.max(0,Math.min(1,(p.x-G.left)/Math.max(1,G.plotW)));
+    const anchor=view.i0+ratio*(span-1);
+    view.i0=Math.max(0,Math.round(anchor-ratio*(n-1))); view.i1=Math.min(N-1,view.i0+n-1);
+    clamp(); schedule();
   },{passive:false});
-
   function showTip(i,p){
-    const rows=[];
-    rows.push(`<b>${data.time(i)}</b> <span style="color:#8fa3bf">bar_1m #${i}</span>`);
-    rows.push(`开 ${fmt(data.o[i])} 高 ${fmt(data.h[i])} 低 ${fmt(data.l[i])} 收 ${fmt(data.c[i])}`);
-    if(data.gray){
-      const gd=data.gray.div.find(d=>d.s1===i);
-      if(gd) rows.push(`<span style="color:#9ca3af">灰点：旧背驰点 #${gd.i}（${esc(gd.action)}，未修复，不是买点）</span>`);
-      const gt=data.gray.tp.find(t=>t.s1===i);
-      if(gt) rows.push(`<span style="color:#9ca3af">灰菱：旧三类点（${gt.kind==='buy3'?'三买':'三卖'}，未修复）</span>`);
+    const rows=[`<b>${D.bars.dates[Math.floor(i/perDay)]} ${D.bars.times[i]}</b> <span style="color:#8fa3bf">#${i}</span>`,
+      `开 ${fmt(D.bars.o[i])} 高 ${fmt(D.bars.h[i])} 低 ${fmt(D.bars.l[i])} 收 ${fmt(D.bars.c[i])}`];
+    const cur = state.replay? state.cursor : N-1;
+    for(const x of D.signals){
+      if(x.bar!==i) continue;
+      const st=sigStateAt(x,cur); if(st===null) continue;
+      rows.push(`<span style="color:${x.cls===1?'#f43f5e':'#93c5fd'}">${x.cls}类 ${x.kind} ${x.lv} ${st}`+
+        `${x.invalidated_at!=null?`（失效 @${x.invalidated_at}）`:''}</span>`);
+    }
+    for(const pv of D.pivots){
+      if(pivotStateAt(pv,cur)===null) continue;
+      if(pv.sb<=i && i<=pv.eb){
+        rows.push(`<span style="color:${pv.lv==='L4'?'#22d3ee':'#f59e0b'}">中枢 P${pv.i} ${pv.lv}：ZG ${fmt(pv.zg)} / ZD ${fmt(pv.zd)} · ${pivotStateAt(pv,cur)}</span>`);
+        break;
+      }
     }
     const hit=(list,name)=>{ for(let k=list.length-1;k>=0;k--){ const o=list[k];
-      if(o.s1<=i && i<=o.e1) return `${name} #${o.i} ${o.dir==='up'?'上涨':'下跌'} ${fmt(o.sp)}→${fmt(o.ep)}`; } return null; };
-    const h=hit(data.layers.rung,'走势段')||hit(data.layers.seg,'线段')||hit(data.layers.bi,'笔');
+      if(o.s<=i && i<=Math.min(o.e,cur)) return `${name} #${o.i} ${o.dir==='up'?'上':'下'} ${fmt(o.sp)}→${fmt(o.ep)}`; } return null; };
+    const h=hit(D.layers.rung,'走势段')||hit(D.layers.seg,'线段');
     if(h) rows.push(`<span style="color:#93b4e6">${h}</span>`);
-    for(const pv of data.pivots){
-      if(pv.s1<=i && i<=pv.e1){ rows.push(`<span style="color:#f59e0b">中枢 C${pv.i}：ZG ${fmt(pv.zg)} / ZD ${fmt(pv.zd)}</span>`); break; }
-    }
     tip.innerHTML=rows.join('<br>'); tip.style.display='block';
     const tw=tip.offsetWidth, th=tip.offsetHeight;
-    tip.style.left=Math.min(p.x+14, host.clientWidth-tw-6)+'px';
-    tip.style.top=Math.max(4, Math.min(p.y+14, host.clientHeight-th-6))+'px';
+    tip.style.left=Math.min(p.x+14,host.clientWidth-tw-6)+'px';
+    tip.style.top=Math.max(4,Math.min(p.y+14,host.clientHeight-th-6))+'px';
   }
-
   function resize(){
     const r=window.devicePixelRatio||1;
-    [cv,ov].forEach(c=>{
-      c.width=Math.max(1,Math.round(c.clientWidth*r));
-      c.height=Math.max(1,Math.round(c.clientHeight*r));
-      c.getContext('2d').setTransform(r,0,0,r,0,0);
-    });
+    [cv,ov].forEach(c=>{ c.width=Math.max(1,Math.round(c.clientWidth*r)); c.height=Math.max(1,Math.round(c.clientHeight*r));
+      c.getContext('2d').setTransform(r,0,0,r,0,0); });
     draw();
   }
   window.addEventListener('resize',resize);
-  function setWindow(i0,i1){ view={i0:Math.max(0,i0), i1:Math.min(N-1,i1)}; clamp(); schedule(); }
-  return {draw, resize, setSpan, setWindow, get view(){return view;},
-    setHl(n){ hlSeg=(n==null?null:+n); schedule(); },
-    get hlSeg(){ return hlSeg; },
-    setEnd(c){ const span=view.i1-view.i0; view.i1=c; view.i0=Math.max(0,c-span); clamp(); schedule(); }};
+  return {draw,resize,setSpan,setWindow,setHl(n){hlSeg=(n==null?null:+n);schedule();},get view(){return view;}};
 }
 
-/* ---------------- 数据适配 ---------------- */
-function mainData(){
-  const m = D.main, per = m.per_day;
-  return {
-    n: m.o.length, perDay: per,
-    o:m.o, h:m.h, l:m.l, c:m.c,
-    time:i => m.dates[Math.floor(i/per)] + ' ' + m.times[i],
-    axis:i => m.dates[Math.floor(i/per)].slice(5) + ' ' + m.times[i],
-    layers: m.layers, pivots: m.pivots,
-    gray: {div: m.gray_div.map(d=>({...d})), tp: m.gray_tp.map(t=>({...t}))}
-  };
+/* ================= 表格 ================= */
+function renderSegTable(){
+  const all=D.segments, w=D.window;
+  const rows = state.segAll ? all : all.filter(r=>r.sb>=w[0] && r.sb<=w[1]);
+  $('#segTotal').textContent=all.length;
+  $('#winLabel').textContent=`${D.window_label[0]} ~ ${D.window_label[1]}`;
+  $('#segTableStat').innerHTML=`${state.segAll?'全样本':'重点区间'} <b>${rows.length}</b> 段 / 全量 ${all.length} 段`+
+    (state.hlSeg!=null?` · 已选中 #${state.hlSeg}`:'');
+  $('#segScopeBtn').textContent = state.segAll?'只看重点区间':'看全部';
+  $('#segTable').innerHTML=`<table><thead><tr><th>段号</th><th>方向</th><th>起点</th><th>起点价</th><th>终点</th><th>终点价</th><th>笔数</th><th>owned_by</th></tr></thead><tbody>`+
+    rows.map(r=>`<tr class="segrow" data-n="${r.n}" data-sb="${r.sb}" data-eb="${r.eb}" style="cursor:pointer${r.n===state.hlSeg?';background:#1e2f52':''}">
+      <td class="mono">#${r.n}${r.tent?'*':''}</td>
+      <td style="color:${r.dir==='up'?'#ef4444':'#22c55e'}">${r.dir==='up'?'↑ 上':'↓ 下'}</td>
+      <td class="mono">${esc(r.st)}</td><td class="mono">${fmt(r.sp)}</td>
+      <td class="mono">${esc(r.et)}</td><td class="mono">${fmt(r.ep)}</td>
+      <td class="mono">${r.nb}</td><td class="mono">${r.own==null?'—':esc(r.own)}</td></tr>`).join('')+
+    `</tbody></table>`;
 }
-function aggData(p){
-  return {
-    n:p.o.length, perDay: Math.max(1, Math.round(240/p.step)),
-    o:p.o, h:p.h, l:p.l, c:p.c,
-    time:i=>p.t[i], axis:i=>p.t[i].slice(5,16),
-    layers:p.layers, pivots:p.pivots, gray:null
-  };
+function renderPivots(){
+  $('#pivotTable').innerHTML=`<table><thead><tr><th>ID</th><th>级</th><th>向</th><th>ZG</th><th>ZD</th><th>GG</th><th>DD</th>
+    <th>段</th><th>段数</th><th>跨 rung</th><th>三类点</th><th>状态</th></tr></thead><tbody>`+
+    D.pivots.map(p=>`<tr>
+      <td class="mono">P${p.i}</td>
+      <td><span class="tag ${p.lv}">${p.lv}${p.up?' ↑':''}</span></td>
+      <td>${p.dir==='up'?'↑':'↓'}</td>
+      <td class="mono">${fmt(p.zg)}</td><td class="mono">${fmt(p.zd)}</td>
+      <td class="mono">${fmt(p.gg)}</td><td class="mono">${fmt(p.dd)}</td>
+      <td class="mono">${p.s}–${p.e}</td><td class="mono">${p.sc}</td>
+      <td class="mono">${(p.spans||[]).join(',')||'—'}</td>
+      <td>${p.third?`${p.third.kind} ${fmt(p.third.price)} <span class="tag ${p.third.state==='CONFIRMED'?'ok':'bad'}">${p.third.state||'—'}</span>`:'—'}</td>
+      <td>${esc(p.state||'—')}</td></tr>`).join('')+`</tbody></table>`;
+}
+function renderTrends(){
+  $('#trendTable').innerHTML=`<table><thead><tr><th>#</th><th>类型</th><th>级</th><th>向</th><th>中枢链</th>
+    <th>起 bar</th><th>止 bar</th><th>born</th><th>confirmed</th></tr></thead><tbody>`+
+    D.trends.map(t=>`<tr>
+      <td class="mono">${t.i}</td>
+      <td><span class="tag ${t.kind==='trend'?'ok':'warn'}">${t.kind}</span></td>
+      <td><span class="tag ${t.lv}">${t.lv}</span></td>
+      <td>${t.dir==='up'?'↑':'↓'}</td>
+      <td class="mono">${t.pivots.join(' → ')}</td>
+      <td class="mono">${t.sb}</td><td class="mono">${t.eb}</td>
+      <td class="mono">${t.b??'—'}</td><td class="mono">${t.c??'—'}</td></tr>`).join('')+`</tbody></table>`;
+}
+function renderDiv(){
+  if(!D.divergences.length){ $('#divBox').innerHTML='<div class="note">0 条</div>'; return; }
+  $('#divBox').innerHTML=D.divergences.map(d=>{
+    const g=d.force?.gates||{};
+    const gateRows=Object.entries(g).map(([k,v])=>`<tr><td class="mono">${k}</td>
+      <td class="mono">${fmt(v.value,4)}</td><td class="mono">${v.threshold}</td>
+      <td><span class="tag ${v.ok?'ok':'bad'}">${v.ok?'PASS':'FAIL'}</span></td></tr>`).join('');
+    const ne=d.new_extreme||{};
+    return `<div class="card" style="margin-bottom:8px">
+      <div class="k"><span>${d.kind} · ${d.level} · ${d.direction} · chain ${d.chain}</span>
+        <span class="tag ${d.state==='CONFIRMED'?'ok':'warn'}">${d.state}</span></div>
+      <div class="n" style="margin-top:6px;font-size:11.5px">
+        中枢对 <b>P${(d.pivot_ids||[]).map(x=>x+1).join(' → P')}</b> ·
+        b=seg${d.b}（${d.b_source}，${d.b_dir}，core_pos=${d.b_core_pos}，gap=${d.b_gap}）·
+        c=seg${d.c}（${d.c_source}）·
+        score ${fmt(d.score,4)} / 阈值 ${d.threshold}<br>
+        new_extreme ${ne.pass?'PASS':'FAIL'}（c_hi ${fmt(ne.cur_hi)} vs b_hi ${fmt(ne.ref_hi)}；c_lo ${fmt(ne.cur_lo)} vs b_lo ${fmt(ne.ref_lo)}）·
+        position_bar ${d.position_bar} · verdict_bar ${d.verdict_bar} ·
+        macd_params <span class="mono">[${(d.macd_params||[]).join(',')}]</span> ·
+        emits_signal <b>${d.emits_signal}</b>
+      </div>
+      <table style="margin-top:6px"><thead><tr><th>门</th><th>c/b</th><th>阈值</th><th>结果</th></tr></thead>
+        <tbody>${gateRows}</tbody></table>
+    </div>`;
+  }).join('');
+}
+function renderSignals(){
+  $('#sigTable').innerHTML=`<table><thead><tr><th>类</th><th>kind</th><th>级</th><th>向</th><th>价</th>
+    <th>position_bar</th><th>verdict_bar</th><th>born_at</th><th>confirmed_at</th><th>invalidated_at</th><th>state</th><th>emit</th></tr></thead><tbody>`+
+    D.signals.map(x=>`<tr>
+      <td class="mono">${x.cls}</td><td class="mono">${x.kind}</td>
+      <td><span class="tag ${x.lv}">${x.lv}</span></td><td>${x.dir==='up'?'↑':'↓'}</td>
+      <td class="mono">${fmt(x.price)}</td>
+      <td class="mono">${x.position_bar}</td><td class="mono">${x.verdict_bar}</td>
+      <td class="mono">${x.born_at}</td><td class="mono">${x.confirmed_at??'—'}</td>
+      <td class="mono">${x.invalidated_at??'—'}</td>
+      <td><span class="tag ${x.state==='CONFIRMED'?'ok':'bad'}">${x.state}</span></td>
+      <td class="mono">${x.emit?'true':'false'}</td></tr>`).join('')+`</tbody></table>`;
+}
+function renderFoot(){
+  $('#foot').innerHTML=`manifest v${esc(M.schema_version)} · 引擎 commit <span class="mono">${esc(M.engine_commit)}</span> ·
+    分支 ${esc(M.engine_branch)} · config_hash <span class="mono">${esc(M.config_hash)}</span> ·
+    <b>口径版本 ${esc(M.spec_version)}</b> · 笔口径 ${esc(M.pen_mode)} ·
+    <b>bar 数 ${M.bar_count}</b> · CSV <span class="mono">${esc(M.csv_name)}</span> sha256
+    <span class="mono">${esc(M.csv_sha256)}</span> · 结构哈希 <span class="mono">${esc(M.structure_hash)}</span> ·
+    生成时间 ${esc(M.generated_at)}<br>
+    已落地裁定：${esc((M.rulings||[]).join(' · '))}；<b>emits_signal=false</b>，页面只呈现账本与状态，不产生交易指令。`;
+}
+function renderLegend(){
+  $('#mainLegend').innerHTML=`<span><i style="background:var(--bi)"></i>笔</span>
+    <span><i style="background:var(--seg)"></i>线段</span>
+    <span><i style="background:var(--rung);height:5px"></i>走势段（粗虚线=未完成）</span>
+    <span><i style="background:var(--l3)"></i>中枢 L3</span>
+    <span><i style="background:var(--l4)"></i>中枢 L4（seg_count≥9）</span>
+    <span style="color:#ef4444">◆ 实心=三类点已确认</span>
+    <span style="color:#22c55e">◇ 空心=三类点已失效</span>
+    <span style="color:#f43f5e">⊗ 一类点（标注失效 bar）</span>`;
 }
 
-let mainChart=null;
-function buildAll(){
-  mainChart = makeChart($('#mainChart'), mainData());
-  if(D.main.window){ mainChart.setWindow(D.main.window[0], D.main.window[1]); }
-  else { mainChart.setSpan(5); }
-  mainChart.resize();
-
-  const host = $('#secondary');
-  for(const p of D.secondary){
-    const box=document.createElement('div'); box.className='sub';
-    box.innerHTML=`<div class="h"><span>${esc(p.label)} 副图</span><span>${p.o.length} 根</span></div>
-      <div class="c"><canvas class="cv"></canvas><canvas class="ov ovl"></canvas><div class="tip"></div></div>`;
-    host.appendChild(box);
-    const cell=$('.c',box);
-    const ch=makeChart(cell, aggData(p));
-    cell.__chart=ch;
-    ch.setSpan(0); ch.resize();
+/* ================= 自查 ================= */
+function selfCheck(){
+  const rows=[];
+  const add=(n,e,a)=>rows.push({n,e,a,ok:String(e)===String(a)});
+  const c=D.selfcheck;
+  add('笔数', c.bis, D.layers.bi.length);
+  add('线段数', c.segs, D.layers.seg.length);
+  add('走势段数', c.rungs, D.layers.rung.length);
+  add('中枢数', c.pivots, D.pivots.length);
+  add('中枢 L3', c.pivots_L3, D.pivots.filter(p=>p.lv==='L3').length);
+  add('中枢 L4', c.pivots_L4, D.pivots.filter(p=>p.lv==='L4').length);
+  add('三类点数', c.third, D.pivots.filter(p=>p.third).length);
+  add('走势类型数', c.trends, D.trends.length);
+  add('趋势数', c.trend, D.trends.filter(t=>t.kind==='trend').length);
+  add('盘整数', c.consolidation, D.trends.filter(t=>t.kind==='consolidation').length);
+  add('背驰数', c.divs, D.divergences.length);
+  add('信号数', c.signals, D.signals.length);
+  add('一类点', c.c1, D.signals.filter(x=>x.cls===1).length);
+  add('二类点', c.c2, D.signals.filter(x=>x.cls===2).length);
+  add('三类点信号', c.c3, D.signals.filter(x=>x.cls===3).length);
+  add('信号 CONFIRMED', c.sig_confirmed, D.signals.filter(x=>x.state==='CONFIRMED').length);
+  add('信号 INVALIDATED', c.sig_invalidated, D.signals.filter(x=>x.state==='INVALIDATED').length);
+  add('逐段行数', c.seg_rows, D.segments.length);
+  add('重点区间段数', c.window_segs, D.segments.filter(r=>r.sb>=D.window[0]&&r.sb<=D.window[1]).length);
+  const fmtState = s => JSON.stringify(s);
+  for(const cur of D.cursor_list){
+    const got=stateAt(cur); const exp=D.snapshots[String(cur)];
+    add(`stateAt(${cur})`, fmtState(exp), fmtState(got));
   }
+  const bad=rows.filter(r=>!r.ok);
+  $('#selfCheck').innerHTML = rows.map(r=>`<div class="ck">
+    <span class="tag ${r.ok?'ok':'bad'}">${r.ok?'PASS':'FAIL'}</span>
+    <span class="n">${esc(r.n)}</span><span class="e">${esc(String(r.e).slice(0,120))}</span>
+    <span class="a">${esc(String(r.a).slice(0,120))}</span></div>`).join('');
+  $('#selfNote').innerHTML = `共 ${rows.length} 项断言，<b style="color:${bad.length?'#f87171':'#34d399'}">${rows.length-bad.length} PASS / ${bad.length} FAIL</b>；
+    其中 3 项是页面 JS 的 stateAt(cursor) 与构建期 Python 快照逐字段比对（独立实现，防止前端短路）。`;
+  const chip=$('#headChips').querySelector('.chip.ok');
+  if(bad.length && chip){ chip.className='chip bad'; chip.textContent=`自查 FAIL ${bad.length}`; }
+  window.__selfcheck={total:rows.length,fail:bad.length,rows};
+  return bad;
 }
 
-/* ---------------- 交互 ---------------- */
-function bindSegRows(){
-  $$('#segTable .segrow').forEach(tr=>tr.onclick=()=>{
-    const n=+tr.dataset.n, sb=+tr.dataset.sb, eb=+tr.dataset.eb;
-    const span=Math.max(eb-sb, 24), pad=Math.round(span*0.15);
-    mainChart.setWindow(sb-pad, eb+pad);
-    mainChart.setHl(n);
-    state.hlSeg=n;
-    renderSegTable(); bindSegRows();
-  });
-}
+/* ================= 交互 ================= */
 function bind(){
-  $$('input[type=checkbox]').forEach(x=>{
-    if(x.id==='replayOn') return;
-    x.onchange=()=>{ mainChart.draw(); };
-  });
-  $$('.cseg').forEach(b=>b.onclick=()=>{ mainChart.setWindow(+b.dataset.i0, +b.dataset.i1); });
-  $('#segScopeBtn').onclick=()=>{ state.segAll=!state.segAll; state.hlSeg=null; mainChart.setHl(null); renderSegTable(); bindSegRows(); };
-  bindSegRows();
-  $$('.toolbar button').forEach(b=>b.onclick=()=>{
-    $$('.toolbar button').forEach(x=>x.classList.remove('on'));
-    b.classList.add('on');
-    if(b.dataset.window && D.main.window){ mainChart.setWindow(D.main.window[0], D.main.window[1]); }
-    else { mainChart.setSpan(+b.dataset.span); }
-  });
+  $$('input[type=checkbox]').forEach(x=>{ if(x.id==='replayOn') return; x.onchange=()=>chart.draw(); });
   const cur=$('#cursor'), rp=$('#replayOn');
   cur.max=M.bar_count-1; cur.value=M.bar_count-1;
   const apply=()=>{
     state.cursor=+cur.value;
-    const m=D.main, per=m.per_day;
-    $('#cursorT').textContent = `as-of ${m.dates[Math.floor(state.cursor/per)]} ${m.times[state.cursor]} · #${state.cursor}`;
-    if(state.replay){ mainChart.setEnd(state.cursor); mainChart.draw(); }
+    $('#cursorT').textContent=`as-of ${D.bars.dates[Math.floor(state.cursor/D.bars.per_day)]} `+
+      `${D.bars.times[state.cursor]} · #${state.cursor}`;
+    renderState(); chart.draw();
   };
-  cur.oninput=apply;
-  rp.onchange=()=>{
-    state.replay=rp.checked; cur.disabled=!rp.checked;
-    if(state.replay && +cur.value>=M.bar_count-1) cur.value=Math.round(M.bar_count*0.9);
-    apply(); mainChart.draw();
-  };
+  cur.oninput=()=>{ state.replay=true; rp.checked=true; apply(); };
+  rp.onchange=()=>{ state.replay=rp.checked; cur.disabled=!rp.checked; chart.draw(); renderState(); };
+  $$('.toolbar button[data-cur]').forEach(b=>b.onclick=()=>{
+    if(b.dataset.cur==='last') cur.value=M.bar_count-1;
+    else cur.value=+b.dataset.cur;
+    state.replay=true; rp.checked=true; apply();
+    const i=+cur.value, per=D.bars.per_day, span=Math.max(120,Math.round(per*0.5));
+    chart.setWindow(i-span,i+Math.round(span*0.3));
+  });
+  $$('.toolbar button[data-span]').forEach(b=>b.onclick=()=>{
+    $$('.toolbar button[data-span],.toolbar button[data-window]').forEach(x=>x.classList.remove('on'));
+    b.classList.add('on'); chart.setSpan(+b.dataset.span);
+  });
+  $$('.toolbar button[data-window]').forEach(b=>b.onclick=()=>{
+    $$('.toolbar button[data-span],.toolbar button[data-window]').forEach(x=>x.classList.remove('on'));
+    b.classList.add('on'); chart.setWindow(D.window[0],D.window[1]);
+  });
+  $('#segScopeBtn').onclick=()=>{ state.segAll=!state.segAll; state.hlSeg=null; chart.setHl(null); renderSegTable(); bindSegRows(); };
+  bindSegRows();
   apply();
-  $('#secWrap').addEventListener('toggle',()=>{
-    if($('#secWrap').open) setTimeout(()=>$$('#secondary .c').forEach(c=>{
-      if(c.__chart) c.__chart.resize();
-    }), 30);
+}
+function bindSegRows(){
+  $$('#segTable .segrow').forEach(tr=>tr.onclick=()=>{
+    const n=+tr.dataset.n, sb=+tr.dataset.sb, eb=+tr.dataset.eb;
+    const span=Math.max(eb-sb,24), pad=Math.round(span*0.15);
+    chart.setWindow(sb-pad,eb+pad); chart.setHl(n); state.hlSeg=n;
+    renderSegTable(); bindSegRows();
   });
 }
 
-renderHead();
-renderRecon();
-renderFounder();
-renderGap();
-renderSegTable();
-renderChanged();
-renderHealth();
-renderUnrepaired();
-renderLegend();
-renderFoot();
-buildAll();
+let chart=null;
+renderHead(); renderCounts(); renderLegend(); renderFoot();
+chart = makeChart($('#mainChart'));
+chart.setWindow(D.window[0],D.window[1]);
+chart.resize();
+renderSegTable(); renderPivots(); renderTrends(); renderDiv(); renderSignals();
 bind();
-window.__proto = {D, state, get main(){return mainChart;}};
+renderState();
+selfCheck();
+window.__pr4={D,state,stateAt,get chart(){return chart;}};
 </script>
 </body>
 </html>

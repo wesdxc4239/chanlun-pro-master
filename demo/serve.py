@@ -1,7 +1,7 @@
-"""PR1 结构原型本地服务。
+"""PR4 单页 Demo 本地服务。
 
 用法：
-    python3 demo/serve.py                 # 默认端口 8781，服务 out/prototype_pr1
+    python3 demo/serve.py                 # 默认端口 8781，服务 out/pr4
     python3 demo/serve.py --port 8802
     python3 demo/serve.py --dir /abs/path # 服务指定目录
 
@@ -17,8 +17,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_DIR = ROOT / "out" / "prototype_pr1"
-HTML_NAME = "chanops_prototype_pr1.html"
+DEFAULT_DIR = ROOT / "out" / "pr4"
+HTML_NAME = "chanops_pr4.html"
 
 
 def pick_port(preferred: int) -> int:
