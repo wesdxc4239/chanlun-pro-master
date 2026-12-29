@@ -386,25 +386,77 @@ check("CHK-062", 'p0["seg_start"] < rs[0]["seg_end"] < p0["seg_end"]' not in tes
 # ============================================================ F. A1 / A2（2026-12-28）
 up_centers = [p for p in pivs if p.level_up]
 check("CHK-063",
-      len(up_centers) == 10 and all(
+      len(up_centers) == 7 and all(
           p.seg_count >= 9 and p.level == "L4" and p.upgraded_from == "L3"
           and p.upgrade_rule == "seg_count>=9" for p in up_centers),
-      "A1：任何中枢 seg_count>=9 都升级 L4（单对象，共 10 个）",
+      "A1：任何中枢 seg_count>=9 都升级 L4（单对象，去重后共 7 个）",
       f"upgraded={[(p.idx + 1, p.seg_count) for p in up_centers]}",
-      "REBASELINE A1-1.4-20261229：统一升级，含段内重建的 P44/P49/P58；"
-      "只改 level/归属，id 与四值不变")
+      "REBASELINE A1-1.4-20261229 / PR1.5-1B-5：P44/P49/P58 与 P20/P4/P24 是同一中枢"
+      "被建两次，删除后 L4 10→7、总账 35→32")
 g4 = snap.cross_rung_violations
 check("CHK-064",
       len(g4) == 0,
-      "A1/G4：按段内重建后 cross_rung_violations = 0",
+      "A1/G4：按段内重建 + 去重后 cross_rung_violations = 0",
       f"violations={len(g4)} centers={[v['center'] for v in g4]}",
-      "REBASELINE A1-1.4-20261229：16 个未升级跨段按 rung 切片重建；"
+      "REBASELINE A1-1.4-20261229 / PR1.5-1B-5：16 个未升级跨段按 rung 切片重建；"
       "7 个升级中枢保持单对象；rung1 记 sample_start 不计数")
 check("CHK-065",
       all(p.evidence.get("price_basis") == "range" for p in pivs),
       "A2：全部中枢判定价源 = range（原始K high/low）",
       f"bases={sorted({p.evidence.get('price_basis') for p in pivs})}",
       "struct_hi/lo 仅锚点/方向/展示；同一判定两端必须同为 range")
+# ---- PR1.5-1B-5（2026-12-29 裁定）：G6 / owned_by / dedupe
+g6 = snap.same_level_overlap_violations
+check("CHK-066", len(g6) == 0,
+      "G6：同级别中枢线段区间 [c0,c1] 不相交（边界相接允许）",
+      f"same_level_overlap_violations={len(g6)} {g6[:3]}",
+      "REBASELINE PR1.5-1B-5：同一中枢被建两次已删除（P44/P49/P58）；"
+      "合法关系只保留 sub_of_center / seq / extend / extend_upgrade")
+counted = [p for p in pivs if p.sub_of_center is None]
+l4_ids = {p.idx + 1 for p in counted if p.level_up}
+owned_bad, owner_seen = [], {}
+for i, s in enumerate(all_segs):
+    ob = getattr(s, "owned_by", None)
+    if ob is None:
+        continue
+    if i in owner_seen:
+        owned_bad.append(("dup", i, owner_seen[i], ob))
+    owner_seen[i] = ob
+    if ob not in l4_ids:
+        owned_bad.append(("no_l4", i, ob))
+for p in counted:
+    if not p.level_up:
+        continue
+    close = p.evidence.get("close_seg", p.seg_end)
+    for i in range(p.seg_start, close + 1):
+        if owner_seen.get(i) != p.idx + 1:
+            owned_bad.append(("miss", i, p.idx + 1))
+check("CHK-067", not owned_bad,
+      "R-COVER：L4 吸收段 owned_by 唯一且覆盖核心+延伸（不含进入段）",
+      f"owned_segs={len(owner_seen)} l4={sorted(l4_ids)} bad={owned_bad[:5]}",
+      "REBASELINE PR1.5-1B-5：enter 可为 owned 段，但不得算作本中枢吸收段")
+sub_bad = [(p.idx + 1, p.sub_of_center) for p in pivs
+           if p.sub_of_center is not None and p.sub_of_center not in l4_ids]
+sub_bad += [("rung", r.idx, r.sub_of_center) for r in rungs
+            if r.sub_of_center is not None and r.sub_of_center not in l4_ids]
+check("CHK-068", not sub_bad,
+      "sub_of_center 必须指向存在的 L4",
+      f"bad={sub_bad}",
+      "REBASELINE PR1.5-1B-5：删除 P44/P49/P58 后 R7→4 R21→20 R27→24")
+spans_bad = [p.idx + 1 for p in counted if p.level_up and p.spans_rungs
+             and p.spans_rungs != list(range(p.spans_rungs[0], p.spans_rungs[-1] + 1))]
+dedupe = {e["removed"]: e for e in snap.dedupe_events}
+check("CHK-069",
+      not spans_bad and set(dedupe) == {"P44", "P49", "P58"} and
+      dedupe["P44"]["kept"] == "P20" and dedupe["P44"]["reason"] == "duplicate_core_shift"
+      and dedupe["P44"]["core_removed"] == [127, 129]
+      and dedupe["P44"]["core_kept"] == [128, 130]
+      and dedupe["P44"]["same_zg_zd"] == [4007.19, 3997.67]
+      and len(counted) == 32,
+      "L4 spans 连续 + dedupe.removed 审计 + 账本 32（25 L3 + 7 L4）",
+      f"spans_bad={spans_bad} dedupe={sorted(dedupe)} counted={len(counted)} "
+      f"l3={sum(1 for p in counted if p.level == 'L3')}",
+      "REBASELINE PR1.5-1B-5：删除不得静默，必须留 dedupe.removed 事件")
 
 # ============================================================ 输出
 lines = []

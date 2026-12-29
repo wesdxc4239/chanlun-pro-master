@@ -262,6 +262,11 @@ class Segment:
     born_at: int = -1
     confirmed_at: Optional[int] = None
     tentative: bool = True
+    owned_by: Optional[int] = None
+    """R-COVER（2026-12-29）：被哪个 L4（升级中枢）吸收，存该中枢编号（1 起）。
+
+    只有升级中枢的核心+延伸（不含进入段）会占用线段；段内重建不得回退进已占用段。
+    """
     evidence: Dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -292,6 +297,7 @@ class Segment:
             "born_at": self.born_at,
             "confirmed_at": self.confirmed_at,
             "tentative": self.tentative,
+            "owned_by": self.owned_by,
             "evidence": self.evidence,
         }
 

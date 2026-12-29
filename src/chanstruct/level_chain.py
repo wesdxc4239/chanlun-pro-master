@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 from .config import ChanConfig
+from .gates import StructureGateError
 from .segment import SegmentBuilder
 from .types import Bi, Segment
 
@@ -183,6 +184,48 @@ def apply_center_layout(pivots: Sequence[Any], rungs: Sequence[Any]) -> List[Dic
         r.sub_of_center = cand[0][1]
         r.evidence["sub_of_centers"] = [c[1] for c in cand]
     return violations
+
+
+def same_level_overlaps(pivots: Sequence[Any]) -> List[Dict[str, Any]]:
+    """G6（2026-12-29）：同级别中枢的线段区间 [c0,c1] 不得相交。
+
+    边界相接（`a.seg_end == b.seg_start`）允许：两个中枢共用一段作为交接，
+    例 P19.e1 == P20.s1。只有真正重叠（`a.s0 < b.e1 且 b.s0 < a.e1`）才算违规。
+    合法关系只保留 sub_of_center / seq / extend / extend_upgrade；
+    不再有「同层嵌套」这一口径。
+    """
+    out: List[Dict[str, Any]] = []
+    rows = sorted((p for p in pivots if getattr(p, "sub_of_center", None) is None),
+                  key=lambda p: (p.seg_start, p.seg_end))
+    for i, a in enumerate(rows):
+        for b in rows[i + 1:]:
+            if b.level != a.level:
+                continue
+            if a.seg_start < b.seg_end and b.seg_start < a.seg_end:
+                out.append({
+                    "rule": "G6",
+                    "a": a.idx + 1, "b": b.idx + 1, "level": a.level,
+                    "a_span": [a.seg_start, a.seg_end],
+                    "b_span": [b.seg_start, b.seg_end],
+                    "reason": "同级中枢线段区间相交（只允许边界相接）",
+                })
+    return out
+
+
+def assert_no_same_level_overlap(pivots: Sequence[Any],
+                                 audit: Optional[Any] = None) -> List[Dict[str, Any]]:
+    """G6 阻断入口：返回违规清单；非空即写事件并抛 StructureGateError。"""
+    violations = same_level_overlaps(pivots)
+    if not violations:
+        return violations
+    for v in violations:
+        if audit is not None:
+            audit.record("G6_SAME_LEVEL_OVERLAP", level=v["level"], object_id=v["a"],
+                         action="blocked", detail=v)
+    raise StructureGateError(
+        "G6_SAME_LEVEL_OVERLAP",
+        f"{len(violations)} 对同级中枢线段区间相交",
+        {"violations": violations})
 
 
 def rung_center_problems(rungs: Sequence[Any],
