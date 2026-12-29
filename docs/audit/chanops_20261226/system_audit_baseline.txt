@@ -1,9 +1,9 @@
 [PASS] CHK-001  引擎 config_hash == demo.meta.config_hash | 5f979a753f24a96e vs 5f979a753f24a96e | 同一 ChanConfig 默认值；config_hash 未带口径版本号
-[FAIL] CHK-002  bis=1466 segs=155 pivots=26 rungs=17 | bis=1536 segs=204 pivots=29 rungs=32
-[FAIL] CHK-003  demo 26 个中枢与 PivotBuilder 一致（值四舍五入到 0.01） | 0/29 | demo 的 pivots 就是 PivotBuilder 产物（不是 v9 build_centers）
-[FAIL] CHK-004  demo 25 个三类点 == PivotBuilder third_point（价/src） | piv_tp=28 demo_tp=25 | 三类点来自 PivotBuilder._on_close
-[FAIL] CHK-005  PivotBuilder 中枢 + v9.detect_divergences → 精确复现 demo 5 条 | replicated=6 kinds=Counter({'CONSOLIDATION': 6})
-[FAIL] CHK-006  v9.build_centers(线段) 与 PivotBuilder 中枢数一致 | v9.build_centers=35 vs PivotBuilder=29 | 同一层两套中枢算法：v9 先判离开再判重叠（L500），PivotBuilder 先判重叠再封口；demo 用 PivotBuilder，v9 单测用 build_centers
+[FAIL] CHK-002  bis=1466 segs=155 pivots=26 rungs=17 | bis=1536 segs=204 pivots=45 rungs=32
+[FAIL] CHK-003  demo 26 个中枢与 PivotBuilder 一致（值四舍五入到 0.01） | 0/45 | demo 的 pivots 就是 PivotBuilder 产物（不是 v9 build_centers）
+[FAIL] CHK-004  demo 25 个三类点 == PivotBuilder third_point（价/src） | piv_tp=23 demo_tp=25 | 三类点来自 PivotBuilder._on_close
+[FAIL] CHK-005  PivotBuilder 中枢 + v9.detect_divergences → 精确复现 demo 5 条 | replicated=3 kinds=Counter({'CONSOLIDATION': 3})
+[FAIL] CHK-006  v9.build_centers(线段) 与 PivotBuilder 中枢数一致 | v9.build_centers=35 vs PivotBuilder=45 | 同一层两套中枢算法：v9 先判离开再判重叠（L500），PivotBuilder 先判重叠再封口；demo 用 PivotBuilder，v9 单测用 build_centers
 [PASS] CHK-010  线段链断点=0 | breaks=0 [] | segment._drain：_leading_spike 使 cur_start+=1，跳过连接笔，上一段终点与下一段起点之间留空
 [PASS] CHK-011  相邻线段同向=0 | same=0 [] | 同上：跳 1 笔后段方向奇偶翻转，和上一段同向
 [PASS] CHK-012  每段>=3笔 | min=3
@@ -16,23 +16,23 @@
 [PASS] CHK-024  StructureSnapshot 含 upper（高一级走势段） | keys=['symbol', 'level', 'config_hash', 'bar_count', 'last_dt', 'merged', 'fractals', 'bis', 'segments', 'pivots', 'rungs', 'upper', 'cross_rung_violations', 'trends', 'divergences', 'signals', 'gaps', 'bars'] | 高一级走势段不在系统快照/引擎内，由 _work/make_struct_report.py 事后用 level_chain 拼装
 [PASS] CHK-025  day: level_chain.upper 与唯一 Builder（build_upper）数量一致=2 | level_chain.upper=2 builder=2 | 两处都调用 build_upper；不再有“报告脚本另拼一条路径”
 [PASS] CHK-026  高一级走势段覆盖到最后一个走势段终点 | upper_end=16052 last_rung_end=16052 uncovered_ratio=0.0% | build_upper 显式补一根覆盖到末段的尾段，且只允许最后一根 tentative
-[FAIL] CHK-030  每个中枢完整落在一个走势段内（口径 §5.3 D1） | pivots_not_in_any_rung=20 [0, 1, 2, 3, 4, 6, 8, 9, 11, 12, 13, 16, 17, 18, 19, 22, 23, 24, 25, 26] | pivot.py 文档明确写「一个线段中枢可以横跨多个第1级走势段」，与 v2.1 D1 相反；test_rungs 锁定跨段(P0 横跨)
-[FAIL] CHK-031  走势段边界不切穿中枢 | cuts=25 centers=20 [(1, 2, 0), (2, 7, 1), (4, 13, 2), (6, 21, 3)] | RungBuilder 按特征序列/3-3 切，PivotBuilder 全局滑窗找中枢，两者互不知情；无 center⊆rung 校验
+[PASS] CHK-030  G4：非升级中枢核心+延伸 ⊆ 单一走势段；升级中枢可跨段 | violations=0 [] | REBASELINE A1-1.4-20261229：默认 center⊆rung，唯一例外 level_up 且 seg_count>=9；rung1(sample_start)/tentative_tail 不参与违规
+[PASS] CHK-031  G4 + 走势段不变量：center_count>=1 或 sub_of_center 或边界豁免 | violations=0 rung_without_center=[] | REBASELINE A1-1.4-20261229：切点不动，16 个未升级跨段按段内重建；rung1 center_count=0(boundary=sample_start, counted=false)
 [PASS] CHK-032  Pivot.zg/zd == range_hi/range_lo（区间极值，同源） | mismatch=0 [] | A2：zg/zd/gg/dd 全用原始K high/low；struct_hi/lo（旧 g/d）只作锚点/方向/展示，禁止与 range 混比
 [PASS] CHK-033  每条封口中枢 leave_seg == third_point.seg | violations=0 | 事实如此（tests/test_pivot.py 锁定）；说明 leave_seg 的真实语义=三类点封口/回抽段
-[FAIL] CHK-034  leave_seg 沿自身方向越出中枢边界（可作离开段） | not_departing=28/25 [0, 1, 2, 3, 4, 5] | leave_seg 是封口/回抽段，24/25 的端点并不在自身方向越界；下游把它当离开段即系统性误判
+[FAIL] CHK-034  leave_seg 沿自身方向越出中枢边界（可作离开段） | not_departing=23/25 [29, 3, 4, 49, 5, 6] | leave_seg 是封口/回抽段，24/25 的端点并不在自身方向越界；下游把它当离开段即系统性误判
 [PASS] CHK-035  统一级别枚举（口径 §0.2：L1 笔/L2 线段/L3 走势段/L4 高一级） | engine level strings=['L2', 'L3', 'L4'] | A1：线段中枢 L3，seg_count>=9 升级 L4；走势段 L3；周期名只作显示
-[FAIL] CHK-040  系统内两套背驰引擎在同一数据上结果一致 | engine.divergence=101 (trend=40) vs v9=6 | chanstruct/divergence.py+engine 与 divergence_v9.py 是两套独立实现；demo 用的是 引擎中枢+v9力度 的第三种拼装
-[FAIL] CHK-041  背驰离开段在其方向越过中枢边界（B1 结构门） | violations=2/5 [1, 5] | v9.detect_divergences 只看 force_ratio，不检查 leave 方向/位置；v9.build_centers 的 leave 判定与 Pivot.leave_seg 语义不同
+[FAIL] CHK-040  系统内两套背驰引擎在同一数据上结果一致 | engine.divergence=98 (trend=50) vs v9=3 | chanstruct/divergence.py+engine 与 divergence_v9.py 是两套独立实现；demo 用的是 引擎中枢+v9力度 的第三种拼装
+[FAIL] CHK-041  背驰离开段在其方向越过中枢边界（B1 结构门） | violations=2/5 [2, 3] | v9.detect_divergences 只看 force_ratio，不检查 leave 方向/位置；v9.build_centers 的 leave 判定与 Pivot.leave_seg 语义不同
 [FAIL] CHK-042  CONFIRMED 必须通过 MACD 门（面积∧DIF∧DEA） | CONFIRMED but gate fail=4/5 [1, 3, 4, 5] | v9 state 只判 confirm_bar 是否存在；force_ratio 计算了 r_area 却只当辅助；DIF/DEA 完全未参与
 [FAIL] CHK-043  信号确认后跌破失效价应更新状态为 INVALIDATED | invalidated_but_CONFIRMED=5/5 [(1, 3268, 197), (2, 5760, 505), (3, 9840, 1823), (4, 13869, 56), (5, 15682, 42)] | DivergenceV9 无状态机/无持久化；invalidation 只是字符串；demo 无 invalidated_at 字段
 [FAIL] CHK-044  背驰点与三类点不得锚定同一回抽段 | duplicated_with_third_point=5/5 [(1, 5, 3032), (2, 9, 5218), (3, 16, 7980), (4, 21, 13781), (5, 24, 15600)] | 两者读取同一个 Pivot.leave_seg，且无 type 互斥表
-[FAIL] CHK-045  SignalBuilder 应输出 25 个三类点信号（buy3+sell3） | buy3+sell3=0 of 28 third points; signals={'sell1': 28, 'buy1': 12, 'buy2': 5, 'sell2': 6} | engine._on_segment 只在本次 changed 里找 state=='newborn'；延迟 _link_previous 把 prev 改 newborn 时 changed 只含新中枢，prev 永不发信号
-[FAIL] CHK-046  engine.divergence 每条 trend 背驰的 seg 必须是某中枢的离开段 | on_pivot_leave=2/40 | DivergenceDetector._reference：prev_pivots[-1] 之后任意同向段 + p_prev2.seg_end+1 即判 trend，无 B0–B3 门
-[FAIL] CHK-047  按口径 D4（ZD/ZG 分离）至少形成 1 条多中枢趋势 | ZD/ZG sep={'down': 12, 'up': 16} but trends: engine multi-center=0/total26, v9 relation={'expand_down': 12, 'expand_up': 16} | engine trend._bands_overlap 与 v9 center_relation 都用 [DD,GG] 判分离；D4 要求 [ZD,ZG]；26 个中枢被压成 26 条单中枢盘整
+[FAIL] CHK-045  SignalBuilder 应输出 25 个三类点信号（buy3+sell3） | buy3+sell3=0 of 23 third points; signals={'sell1': 28, 'buy1': 12, 'buy2': 5, 'sell2': 6} | engine._on_segment 只在本次 changed 里找 state=='newborn'；延迟 _link_previous 把 prev 改 newborn 时 changed 只含新中枢，prev 永不发信号
+[FAIL] CHK-046  engine.divergence 每条 trend 背驰的 seg 必须是某中枢的离开段 | on_pivot_leave=6/50 | DivergenceDetector._reference：prev_pivots[-1] 之后任意同向段 + p_prev2.seg_end+1 即判 trend，无 B0–B3 门
+[FAIL] CHK-047  按口径 D4（ZD/ZG 分离）至少形成 1 条多中枢趋势 | ZD/ZG sep={'down': 12, 'up': 14, 'overlap': 18} but trends: engine multi-center=0/total26, v9 relation={'expand_down': 11, 'expand_up': 14, 'overlap': 18, 'trend_down': 1} | engine trend._bands_overlap 与 v9 center_relation 都用 [DD,GG] 判分离；D4 要求 [ZD,ZG]；26 个中枢被压成 26 条单中枢盘整
 [FAIL] CHK-050  信号对象含 state / invalidated_at / 失效价 | signal fields=['bar_index', 'born_at', 'confidence', 'confirmed_at', 'direction', 'dt', 'evidence', 'kind', 'level', 'price', 'symbol', 'tentative'] | Signal 只有 kind/price/bar/confidence/evidence；无状态机
 [FAIL] CHK-051  系统快照/API 提供 as_of/cursor 时点快照 | snapshot keys=['symbol', 'level', 'config_hash', 'bar_count', 'last_dt', 'merged', 'fractals', 'bis', 'segments', 'pivots', 'rungs', 'upper', 'cross_rung_violations', 'trends', 'divergences', 'signals', 'gaps', 'bars'] | Engine 只有 rebuild 全量快照；无 stateAt(cursor)；回放只能外包，demo 自写 conclusionAt 导致泄漏未来
-[FAIL] CHK-052  load_state 使用 state['snapshot']（或增量事件）恢复，不重放全量 bars | state=22.6MB bars=16320 load=0.51s uses_state_snapshot=False | state_dict 同时存 bars+snapshot；load_state 逐根 update 重放，snapshot 字段只序列化不被消费
+[FAIL] CHK-052  load_state 使用 state['snapshot']（或增量事件）恢复，不重放全量 bars | state=22.7MB bars=16320 load=0.63s uses_state_snapshot=False | state_dict 同时存 bars+snapshot；load_state 逐根 update 重放，snapshot 字段只序列化不被消费
 [FAIL] CHK-053  生产链路调用 assert_level_contract（级别契约门） | call_sites=[] | v9 级别断言只在 tests/test_divergence_v9.py 中调用，引擎/构建路径从不执行
 [FAIL] CHK-054  不变量结果必须由实算得出 | level_chain 硬编码 'ok': True 次数=4 | build_level_chain 返回的 invariants 全部写死 ok=True；校验失败的 raise 与返回值无关
 [PASS] CHK-055  仓库内含 demo 构建脚本（build_demo.py） | found=['demo/build_demo.py'] | zip 交付只有 html+json；demo 由外部未入库脚本生成，无法审计/复跑/回归
@@ -44,8 +44,8 @@
 [PASS] CHK-061  rungs._normalize 的强制覆盖/同向合并写入 audit_events | has_forced_flag=True has_audit_events=True | _normalize L318-321 直接改 start/i0/direction（按净价重算方向），静默覆盖特征序列结果，无事件可追溯
 [FAIL] CHK-062  回归基线不锁定「中枢横跨走势段」旧方言 | test_rungs locks cross-rung=True | tests/test_rungs.py L95-96 把跨段中枢写成断言；修 CHK-030 时该测试必然失败，需随口径重定基线
 [PASS] CHK-063  A1：seg_count>=9 的线段中枢升级 L4（单个对象，共 7 个） | upgraded=[(4, 15), (5, 12), (7, 13), (20, 18), (23, 10), (24, 12), (26, 9)] | 升级不改 ZG/ZD 公式；只在原对象上改 level，不复制、不重复计数
-[PASS] CHK-064  A1/G4：未升级中枢跨段进 cross_rung_violations（16 个，禁止挪切点） | violations=16 centers=[1, 2, 3, 9, 10, 12, 13, 14, 15, 17, 18, 19, 21, 25, 27, 28] | 升级中枢（seg_count>=9）可跨段；未升级中枢必须 center⊆rung，本轮只记录不改切点
+[PASS] CHK-064  A1/G4：按段内重建后 cross_rung_violations = 0 | violations=0 centers=[] | REBASELINE A1-1.4-20261229：16 个未升级跨段按 rung 切片重建；7 个升级中枢保持单对象；rung1 记 sample_start 不计数
 [PASS] CHK-065  A2：全部中枢判定价源 = range（原始K high/low） | bases=['range'] | struct_hi/lo 仅锚点/方向/展示；同一判定两端必须同为 range
 
-SUMMARY: 48 checks, PASS 23, FAIL 25
-FAIL codes: CHK-002 CHK-003 CHK-004 CHK-005 CHK-006 CHK-030 CHK-031 CHK-034 CHK-040 CHK-041 CHK-042 CHK-043 CHK-044 CHK-045 CHK-046 CHK-047 CHK-050 CHK-051 CHK-052 CHK-053 CHK-054 CHK-056 CHK-057 CHK-060 CHK-062
+SUMMARY: 48 checks, PASS 25, FAIL 23
+FAIL codes: CHK-002 CHK-003 CHK-004 CHK-005 CHK-006 CHK-034 CHK-040 CHK-041 CHK-042 CHK-043 CHK-044 CHK-045 CHK-046 CHK-047 CHK-050 CHK-051 CHK-052 CHK-053 CHK-054 CHK-056 CHK-057 CHK-060 CHK-062

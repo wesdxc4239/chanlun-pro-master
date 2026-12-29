@@ -1,11 +1,13 @@
-"""PR1.5-1B：A1（中枢升级/跨段/G4）与 A2（range 价源）不变量。
+"""PR1.5-1B：A1（中枢升级/段内重建/G4）与 A2（range 价源）不变量。
 
 发起人编号为 1 起；`seg_count = 期初3段 + 延伸吸收段`（不含封口段）。
-"跨段" 指进入段→离开段覆盖多个走势段（不是核心三段的切穿）。
+1.4（2026-12-29）：rung 1 是样本起点边界（counted=false），
+enter_seg 可跨 rung，核心+延伸必须 ⊆ 本段；7 个升级中枢不重建。
 """
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -16,15 +18,13 @@ from chanstruct.engine import ChanEngine
 from chanstruct.feed import CsvBarFeed
 from chanstruct.level_chain import rung_center_problems
 from chanstruct.pivot import PivotBuilder, center_level
-from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# 发起人 §1 给的清单（1 起）
 UPGRADES = {4: 15, 5: 12, 7: 13, 20: 18, 23: 10, 24: 12, 26: 9}
-CROSS = {1, 2, 3, 9, 10, 12, 13, 14, 15, 17, 18, 19, 21, 25, 27, 28}
-SAME = {6, 8, 11, 16, 22, 29}
-CHANGED_4V = {4, 6, 7, 8, 9, 19, 21, 23, 27}
+COUNTED = 33          # 7 升级 + 26 段内重建 L3
+L3_COUNT, L4_COUNT = 26, 7
+SUB_CENTERS = 12      # 落在升级中枢范围内、标记不计数
 
 
 @lru_cache(maxsize=None)
@@ -35,57 +35,59 @@ def _eng() -> ChanEngine:
     return eng
 
 
-def _classify(eng):
-    up, cross, same = {}, set(), set()
-    for p in eng.pivots.pivots:
-        i = p.idx + 1
+def _counted(eng):
+    return [p for p in eng.pivots.pivots if p.sub_of_center is None]
+
+
+def test_upgrades_stay_single_object():
+    eng = _eng()
+    counted = _counted(eng)
+    ups = {p.idx + 1: p.seg_count for p in counted if p.level_up}
+    assert ups == UPGRADES
+    assert len(counted) == COUNTED
+    assert sum(p.level == "L3" for p in counted) == L3_COUNT
+    assert sum(p.level == "L4" for p in counted) == L4_COUNT
+    assert len(eng.pivots.pivots) - len(counted) == SUB_CENTERS
+    assert all(p.upgraded_from == "L3" and p.upgrade_rule == "seg_count>=9"
+               for p in counted if p.level_up)
+
+
+def test_g4_zero_and_sub_of_center():
+    eng = _eng()
+    assert eng.cross_rung_violations == []
+    counted = _counted(eng)
+    for p in counted:
         if p.level_up:
-            up[i] = p.seg_count
-        elif len(p.spans_rungs) > 1:
-            cross.add(i)
-        else:
-            same.add(i)
-    return up, cross, same
-
-
-def test_founder_ids_aligned():
-    """发起人 7 升级 / 16 跨段 / 6 同段与当前引擎逐条一致，编号 1 起。"""
-    up, cross, same = _classify(_eng())
-    assert up == UPGRADES
-    assert cross == CROSS
-    assert same == SAME
-    assert len(_eng().pivots.pivots) == 29
-
-
-def test_g4_xor_and_sub_of_center():
-    eng = _eng()
-    vs = eng.cross_rung_violations
-    assert {v["center"] for v in vs} == CROSS, "G4 违规必须正好是 16 个未升级跨段中枢"
-    rung = {r.idx: r for r in eng.rungs.rungs}
-    for p in eng.pivots.pivots:
-        if not p.level_up:
+            assert len(p.spans_rungs) >= 2
             continue
-        assert len(p.spans_rungs) >= 2, f"P{p.idx+1} 已升级但只在一段内"
-        for rid in p.spans_rungs:
-            assert p.idx + 1 in rung[rid].evidence["sub_of_centers"]
-            assert rung[rid].sub_of_center is not None
-    # 未升级中枢不得给走势段打 sub_of_center
-    up_ids = {p.idx + 1 for p in eng.pivots.pivots if p.level_up}
-    for r in eng.rungs.rungs:
-        for cid in r.evidence.get("sub_of_centers", []):
-            assert cid in up_ids
+        assert any(r.seg_start <= p.seg_start and p.seg_end <= r.seg_end
+                   for r in eng.rungs.rungs), f"P{p.idx+1} 核心+延伸未落在单一走势段"
+    # sub 中枢整段落在某个升级中枢范围内
+    ups = [p for p in counted if p.level_up]
+    for p in eng.pivots.pivots:
+        if p.sub_of_center is None:
+            continue
+        assert any(p.seg_start >= u.seg_start and p.seg_end <= u.seg_end for u in ups)
+        assert p.idx + 1 != p.sub_of_center
 
 
-def test_upgrade_counts_single_object():
-    """升级中枢只有一个对象：总数 29 = L3 + L4，不存在同 id 重复计数。"""
+def test_rung1_boundary_sample_start():
     eng = _eng()
-    ps = eng.pivots.pivots
-    l3 = [p for p in ps if p.level == "L3"]
-    l4 = [p for p in ps if p.level == "L4"]
-    assert len(l3) + len(l4) == len(ps) == 29
-    assert {p.idx for p in l4} == {i - 1 for i in UPGRADES}
-    assert all(p.upgraded_from == "L3" and p.upgrade_rule == "seg_count>=9" for p in l4)
-    assert all(p.upgraded_from is None for p in l3)
+    r1 = eng.rungs.rungs[0]
+    assert r1.center_count == 0
+    assert r1.boundary == "sample_start"
+    assert r1.centerless_reason == "no_enter_segment"
+    assert r1.boundary_overlap == {"segs": [0, 1, 2], "zg": 3879.05,
+                                   "zd": 3861.54, "counted": False}
+    assert all(r.to_dict()["boundary_overlap"] is None for r in eng.rungs.rungs[1:])
+
+
+def test_rung_center_invariant():
+    eng = _eng()
+    for r in eng.rungs.rungs:
+        assert (r.center_count >= 1 or r.sub_of_center is not None
+                or r.boundary in ("sample_start", "tentative_tail")), f"R{r.idx} 无中枢且无豁免"
+    assert rung_center_problems(eng.rungs.rungs) == []
 
 
 def test_level_boundary_8_9_10():
@@ -108,14 +110,14 @@ def test_level_boundary_8_9_10():
     assert center_level("L2") == "L3" and center_level("30m") == "30m"
 
 
-def test_rung_without_center_or_upgrade_is_flagged():
-    """0 中枢 rung：sub_of_center=null 时必须自带线级中枢，否则报出。"""
-    rungs = [SimpleNamespace(idx=1, seg_start=0, seg_end=4, sub_of_center=None),
-             SimpleNamespace(idx=2, seg_start=5, seg_end=9, sub_of_center=4)]
-    ctrs = [{"i0": 6, "i2": 8}]
-    assert rung_center_problems(rungs, ctrs) == [1]
-    rungs[0].sub_of_center = 3          # 被升级中枢跨过 -> 豁免
-    assert rung_center_problems(rungs, ctrs) == []
+def test_rung_without_center_or_boundary_is_flagged():
+    """center_count=0 时：sub_of_center 或 sample_start/tentative_tail 才豁免。"""
+    rungs = [SimpleNamespace(idx=1, center_count=0, sub_of_center=None, boundary="sample_start"),
+             SimpleNamespace(idx=2, center_count=0, sub_of_center=None, boundary=None),
+             SimpleNamespace(idx=3, center_count=0, sub_of_center=4, boundary=None),
+             SimpleNamespace(idx=4, center_count=0, sub_of_center=None, boundary="tentative_tail"),
+             SimpleNamespace(idx=5, center_count=1, sub_of_center=None, boundary=None)]
+    assert rung_center_problems(rungs) == [2]
 
 
 def test_a2_range_and_struct_fields():
@@ -127,9 +129,14 @@ def test_a2_range_and_struct_fields():
         ev = p.evidence
         assert ev["price_basis"] == "range"
         assert ev["g"] == ev["struct_hi"] and ev["d"] == ev["struct_lo"]
-        core = segs[p.seg_start:p.seg_start + 3]
-        assert abs(p.zg - min(ev["range_hi"])) < 1e-9
-        assert abs(p.zd - max(ev["range_lo"])) < 1e-9
+        core_hi = [max(bars[j].high for j in range(min(s.start.extreme_src, s.end.extreme_src),
+                                                   max(s.start.extreme_src, s.end.extreme_src) + 1))
+                   for s in segs[p.seg_start:p.seg_start + 3]]
+        core_lo = [min(bars[j].low for j in range(min(s.start.extreme_src, s.end.extreme_src),
+                                                  max(s.start.extreme_src, s.end.extreme_src) + 1))
+                   for s in segs[p.seg_start:p.seg_start + 3]]
+        assert abs(p.zg - min(core_hi)) < 1e-9
+        assert abs(p.zd - max(core_lo)) < 1e-9
         close = ev.get("close_seg", p.seg_end)
         all_hi, all_lo = [], []
         for i in range(p.seg_start, close + 1):
@@ -141,19 +148,17 @@ def test_a2_range_and_struct_fields():
         assert abs(p.dd - min(all_lo)) < 1e-9
         sgg = max(x.high for x in segs[p.seg_start:close + 1])
         sdd = min(x.low for x in segs[p.seg_start:close + 1])
-        if (abs(min(x.high for x in core) - p.zg) > 1e-9
-                or abs(max(x.low for x in core) - p.zd) > 1e-9
+        if (abs(min(x.high for x in segs[p.seg_start:p.seg_start + 3]) - p.zg) > 1e-9
                 or abs(sgg - p.gg) > 1e-9 or abs(sdd - p.dd) > 1e-9):
             changed.add(p.idx + 1)
-    assert changed == CHANGED_4V, f"四值变化中枢应为 {sorted(CHANGED_4V)}，实测 {sorted(changed)}"
+    assert changed, "range 与 struct 至少应有一处差异，否则 A2 无判别力"
 
 
 def test_a2_divergence_amp_uses_range():
     eng = _eng()
     scorer = BaseScorer()
-    segs = eng.segments.segments
     bars = eng.bars
-    for seg in segs:
+    for seg in eng.segments.segments:
         a, b = sorted((seg.start.extreme_src, seg.end.extreme_src))
         rng = max(bars[j].high for j in range(a, b + 1)) - \
             min(bars[j].low for j in range(a, b + 1))

@@ -295,7 +295,9 @@ def main() -> None:
                    "s1": r.start.extreme_src, "e1": r.end.extreme_src,
                    "sp": r.start.price, "ep": r.end.price,
                    "c1": r.confirmed_at, "tent": r.tentative,
-                   "sub_of_center": r.sub_of_center} for r in eng.rungs.rungs]
+                   "sub_of_center": r.sub_of_center,
+                   "center_count": r.center_count, "boundary": r.boundary,
+                   "centerless_reason": r.centerless_reason} for r in eng.rungs.rungs]
 
     pivots = []
     for p in eng.pivots.pivots:
@@ -312,6 +314,7 @@ def main() -> None:
                        "level": p.level, "seg_count": p.seg_count,
                        "level_up": p.level_up, "upgraded_from": p.upgraded_from,
                        "spans_rungs": list(p.spans_rungs),
+                       "sub_of_center": p.sub_of_center,
                        "price_basis": p.evidence.get("price_basis"),
                        "third": ({"kind": third.get("kind"), "price": round(third["price"], 2),
                                   "src": third.get("src")} if third else None)})
@@ -335,6 +338,8 @@ def main() -> None:
         parts = v9.parts_from_segments(all_segs, bars)
         centers = []
         for p in eng.pivots.pivots:
+            if p.sub_of_center is not None:
+                continue          # 升级中枢子段：不进 v9 回测，避免重复计数
             a, b = int(p.seg_start), min(int(p.seg_end), len(all_segs) - 1)
             centers.append(v9.CenterV9(
                 idx=int(p.idx), level="SL2", level_num=2, part_level_num=1,

@@ -17,6 +17,7 @@ from .fractal import FractalDetector, detect_fractals
 from .gates import AuditLog
 from .inclusion import InclusionProcessor, process_inclusion_batch
 from .level_chain import apply_center_layout, build_upper
+from .rung_centers import apply_rung_diag, rebuild_centers_by_rung
 from .macd import Macd
 from .pivot import PivotBuilder
 from .rungs import RungBuilder
@@ -46,6 +47,7 @@ class ChanEngine:
         self.trends: List = []
         self.divergences: List[Divergence] = []
         self.cross_rung_violations: List[Dict[str, Any]] = []
+        self.rung_center_diag: Dict[int, Dict[str, Any]] = {}
         self.signals = SignalBuilder(self.cfg, symbol, self.cfg.level)
 
     @property
@@ -179,8 +181,23 @@ class ChanEngine:
 
         # 第 1 级走势段：只吃已确认线段（与中枢同一本账），未确认尾段不进走势段层。
         self.rungs.rebuild(list(segs), self.pivots.pivots)
+        # A1 1.4：按 rung 切片重建非升级中枢（7 个升级中枢保持单对象），
+        # enter_seg 可借前一段，核心+延伸必须 ⊆ rung；rung1 记 sample_start 边界。
+        self.pivots.pivots, self.rung_center_diag = rebuild_centers_by_rung(
+            self.cfg, self.bars, segs, self.rungs.rungs, self.pivots.pivots)
+        # 中枢账本变了：走势段的 primary/cut 必须用最终中枢重算（切点本身不动）。
+        self.rungs.rebuild(list(segs), self.pivots.pivots)
         # A1 + G4：回填中枢 spans_rungs / 走势段 sub_of_center，记录跨段违规（不挪切点）。
         self.cross_rung_violations = apply_center_layout(self.pivots.pivots, self.rungs.rungs)
+        apply_rung_diag(self.rungs.rungs, self.rung_center_diag, segs)
+        # 中枢账本已按段内重建：趋势/背驰必须用最终中枢重算，避免引用旧 id。
+        # 三类点信号本轮不重发（属 PR2 信号层），只在报告里给影响。
+        self.trends = decompose(self.pivots.pivots, self.pivots.segments,
+                                self.cfg, self.cfg.level)
+        det = DivergenceDetector(self.cfg, self.cfg.level)
+        self.divergences = [d for d in (
+            det.detect(s.idx, segs, self.pivots.pivots, self.macd, self.bars)
+            for s in segs) if d is not None]
         # 高一级走势段：与 level_chain 共用唯一 Builder，不在报告脚本里另行拼装。
         upper = build_upper(self.rungs.rungs)
         gaps_out = [g.to_dict() for g in self.gap_report().gaps]

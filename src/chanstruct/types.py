@@ -325,6 +325,8 @@ class Pivot:
     upgrade_rule: Optional[str] = None
     spans_rungs: List[int] = field(default_factory=list)
     """中枢影响的走势段（进入段→离开段覆盖的 rung idx，1 起）。"""
+    sub_of_center: Optional[int] = None
+    """按段内重建后，若本中枢整段落在某个升级中枢范围内，记录该升级中枢 id（不计入总数）。"""
 
     def contains(self, price: float) -> bool:
         return self.zd <= price <= self.zg
@@ -354,6 +356,7 @@ class Pivot:
             "upgraded_from": self.upgraded_from,
             "upgrade_rule": self.upgrade_rule,
             "spans_rungs": list(self.spans_rungs),
+            "sub_of_center": self.sub_of_center,
             "evidence": self.evidence,
         }
 
@@ -394,6 +397,12 @@ class Rung:
     tentative: bool = True
     sub_of_center: Optional[int] = None
     """被升级中枢跨过时记录该中枢编号（1 起）；None 表示不隶属于升级中枢。"""
+    center_count: int = 0
+    """本走势段内按段内重建得到的、计入账本的线段中枢数。"""
+    boundary: Optional[str] = None
+    """数据边界：sample_start（样本起点，无进入段）/ tentative_tail（未确认尾段）。"""
+    centerless_reason: Optional[str] = None
+    boundary_overlap: Optional[Dict[str, Any]] = None
     evidence: Dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -423,6 +432,10 @@ class Rung:
             "confirmed_at": self.confirmed_at,
             "tentative": self.tentative,
             "sub_of_center": self.sub_of_center,
+            "center_count": self.center_count,
+            "boundary": self.boundary,
+            "centerless_reason": self.centerless_reason,
+            "boundary_overlap": self.boundary_overlap,
             "evidence": self.evidence,
         }
 

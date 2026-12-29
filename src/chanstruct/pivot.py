@@ -42,6 +42,22 @@ def center_level(part_level: str) -> str:
     return _LEVEL_ORDER[min(i + 1, len(_LEVEL_ORDER) - 1)].value
 
 
+def refresh_upgrade(p: Pivot) -> None:
+    """A1：seg_count = 期初 3 段 + 延伸吸收段（不含封口段）；>=9 升级 L4。
+
+    升级不改区间公式：ZG/ZD 仍由期初 3 段 range 锁定，GG/DD 取全部吸收段 range。
+    升级中枢是**单个对象**，只是 level 从 L3 变为 L4，不复制、不在两处计数。
+    """
+    closed = p.evidence.get("close_seg")
+    end = closed if closed is not None else p.seg_end
+    p.seg_count = end - p.seg_start + 1
+    base = center_level(p.evidence.get("level_source", p.level))
+    p.level_up = p.seg_count >= 9
+    p.level = "L4" if p.level_up else base
+    p.upgraded_from = base if p.level_up else None
+    p.upgrade_rule = "seg_count>=9" if p.level_up else None
+
+
 class PivotBuilder:
     def __init__(self, cfg: ChanConfig, level: str = "1m", bars: Optional[Sequence[Bar]] = None):
         self.cfg = cfg
@@ -68,6 +84,15 @@ class PivotBuilder:
         }
 
     # ---------------- 对外 ----------------
+    @classmethod
+    def rebuild(cls, cfg: ChanConfig, level: str, bars: Optional[Sequence[Bar]],
+                segments: Sequence[Segment]) -> List[Pivot]:
+        """用给定线段序列全量重建中枢（按 rung 切片时传入该段切片）。"""
+        pb = cls(cfg, level, bars)
+        for s in segments:
+            pb.feed(s)
+        return pb.pivots
+
     def feed(self, seg: Segment) -> List[Pivot]:
         self.segments.append(seg)
         idx = len(self.segments) - 1
@@ -304,19 +329,7 @@ class PivotBuilder:
         return p
 
     def _refresh_upgrade(self, p: Pivot) -> None:
-        """A1：seg_count = 期初 3 段 + 延伸吸收段（不含封口段）；>=9 升级 L4。
-
-        升级不改区间公式：ZG/ZD 仍由期初 3 段 range 锁定，GG/DD 取全部吸收段 range。
-        升级中枢是**单个对象**，只是 level 从 L3 变为 L4，不复制、不在两处计数。
-        """
-        closed = p.evidence.get("close_seg")
-        end = closed if closed is not None else p.seg_end
-        p.seg_count = end - p.seg_start + 1
-        base = center_level(p.evidence.get("level_source", p.level))
-        p.level_up = p.seg_count >= 9
-        p.level = "L4" if p.level_up else base
-        p.upgraded_from = base if p.level_up else None
-        p.upgrade_rule = "seg_count>=9" if p.level_up else None
+        refresh_upgrade(p)
 
     # ---------------- 查询 ----------------
     def current(self) -> Optional[Pivot]:

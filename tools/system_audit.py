@@ -180,17 +180,20 @@ check("CHK-026", cov_end is not None and cov_end >= rungs[-1].end.extreme_src,
 
 # ============================================================ D. 中枢与嵌套
 piv_not_in_rung = [p.idx for p in pivs if not any(r.seg_start <= p.seg_start and p.seg_end <= r.seg_end for r in rungs)]
-check("CHK-030", not piv_not_in_rung, "每个中枢完整落在一个走势段内（口径 §5.3 D1）",
-      f"pivots_not_in_any_rung={len(piv_not_in_rung)} {piv_not_in_rung}",
-      "pivot.py 文档明确写「一个线段中枢可以横跨多个第1级走势段」，与 v2.1 D1 相反；test_rungs 锁定跨段(P0 横跨)")
-cut_b = []
-for r in rungs[:-1]:
-    for p in pivs:
-        if p.seg_start <= r.seg_end < p.seg_end:
-            cut_b.append((r.idx, r.seg_end, p.idx))
-check("CHK-031", not cut_b, "走势段边界不切穿中枢",
-      f"cuts={len(cut_b)} centers={len({x[2] for x in cut_b})} {cut_b[:4]}",
-      "RungBuilder 按特征序列/3-3 切，PivotBuilder 全局滑窗找中枢，两者互不知情；无 center⊆rung 校验")
+g4_v = snap.cross_rung_violations
+check("CHK-030", not g4_v,
+      "G4：非升级中枢核心+延伸 ⊆ 单一走势段；升级中枢可跨段",
+      f"violations={len(g4_v)} {g4_v[:3]}",
+      "REBASELINE A1-1.4-20261229：默认 center⊆rung，唯一例外 level_up 且 seg_count>=9；"
+      "rung1(sample_start)/tentative_tail 不参与违规")
+rung_bad = [r.idx for r in rungs
+            if not (r.center_count >= 1 or r.sub_of_center is not None
+                    or r.boundary in ("sample_start", "tentative_tail"))]
+check("CHK-031", not g4_v and not rung_bad,
+      "G4 + 走势段不变量：center_count>=1 或 sub_of_center 或边界豁免",
+      f"violations={len(g4_v)} rung_without_center={rung_bad}",
+      "REBASELINE A1-1.4-20261229：切点不动，16 个未升级跨段按段内重建；"
+      "rung1 center_count=0(boundary=sample_start, counted=false)")
 piv_field_bad = []
 for p in pivs:
     ev = p.evidence
@@ -391,10 +394,11 @@ check("CHK-063",
       "升级不改 ZG/ZD 公式；只在原对象上改 level，不复制、不重复计数")
 g4 = snap.cross_rung_violations
 check("CHK-064",
-      len(g4) == 16 and all(not v["level_up"] for v in g4),
-      "A1/G4：未升级中枢跨段进 cross_rung_violations（16 个，禁止挪切点）",
+      len(g4) == 0,
+      "A1/G4：按段内重建后 cross_rung_violations = 0",
       f"violations={len(g4)} centers={[v['center'] for v in g4]}",
-      "升级中枢（seg_count>=9）可跨段；未升级中枢必须 center⊆rung，本轮只记录不改切点")
+      "REBASELINE A1-1.4-20261229：16 个未升级跨段按 rung 切片重建；"
+      "7 个升级中枢保持单对象；rung1 记 sample_start 不计数")
 check("CHK-065",
       all(p.evidence.get("price_basis") == "range" for p in pivs),
       "A2：全部中枢判定价源 = range（原始K high/low）",

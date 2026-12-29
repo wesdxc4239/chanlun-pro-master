@@ -151,10 +151,14 @@ def apply_center_layout(pivots: Sequence[Any], rungs: Sequence[Any]) -> List[Dic
     for r in rungs:
         r.sub_of_center = None
     for p in pivots:
+        if getattr(p, "sub_of_center", None) is not None:
+            continue                      # 升级中枢的子段：不计数、不参与 G4
         spans = center_spans(p, rungs)
         p.spans_rungs = spans
         upgraded = bool(getattr(p, "level_up", False) and getattr(p, "seg_count", 0) >= 9)
-        inside = len(spans) == 1
+        # 1.4：enter_seg 可跨 rung，不参与“完整落在段内”判定；
+        #      只看 seg_start..seg_end（核心+延伸）是否整体落在一个 rung。
+        inside = any(r.seg_start <= p.seg_start and p.seg_end <= r.seg_end for r in rungs)
         if upgraded:
             enter = p.enter_seg if p.enter_seg is not None else p.seg_start
             leave = p.leave_seg if p.leave_seg is not None else p.seg_end
@@ -162,15 +166,19 @@ def apply_center_layout(pivots: Sequence[Any], rungs: Sequence[Any]) -> List[Dic
                 if r.idx in spans:
                     ov = min(r.seg_end, leave) - max(r.seg_start, enter) + 1
                     covered.setdefault(r.idx, []).append((ov, p.idx + 1))
-        if inside == upgraded:
+        if inside and upgraded:
             violations.append({
-                "rule": "G4",
-                "center": p.idx + 1,
+                "rule": "G4", "center": p.idx + 1,
                 "seg_count": int(getattr(p, "seg_count", 0)),
-                "level_up": upgraded,
-                "spans_rungs": spans,
-                "reason": ("已升级中枢只落在一个走势段内" if upgraded
-                           else "未升级中枢跨段（seg_count<9 不允许跨段）"),
+                "level_up": True, "spans_rungs": spans,
+                "reason": "已升级中枢只落在一个走势段内",
+            })
+        elif not inside and not upgraded:
+            violations.append({
+                "rule": "G4", "center": p.idx + 1,
+                "seg_count": int(getattr(p, "seg_count", 0)),
+                "level_up": False, "spans_rungs": spans,
+                "reason": "未升级中枢跨段（seg_count<9 不允许跨段）",
             })
     # 同一走势段可能被两个升级中枢同时跨过：sub_of_center 取重叠段数最多者，
     # 完整候选写入 evidence["sub_of_centers"]，不丢信息。
@@ -185,14 +193,21 @@ def apply_center_layout(pivots: Sequence[Any], rungs: Sequence[Any]) -> List[Dic
 
 
 def rung_center_problems(rungs: Sequence[Any],
-                         seg_ctrs: Sequence[Dict[str, Any]]) -> List[int]:
-    """A1 修订后的走势段不变量：sub_of_center 为空的走势段至少要包住一个线段级中枢。"""
+                         seg_ctrs: Sequence[Dict[str, Any]] = ()) -> List[int]:
+    """A1 1.4 走势段不变量：
+
+    `rung.center_count >= 1 OR rung.sub_of_center != null
+     OR rung.boundary in {"sample_start", "tentative_tail"}`
+    """
     miss: List[int] = []
     for r in rungs:
+        if getattr(r, "center_count", 0) >= 1:
+            continue
         if getattr(r, "sub_of_center", None) is not None:
             continue
-        if not any(r.seg_start <= c["i0"] and c["i2"] <= r.seg_end for c in seg_ctrs):
-            miss.append(r.idx)
+        if getattr(r, "boundary", None) in ("sample_start", "tentative_tail"):
+            continue
+        miss.append(r.idx)
     return miss
 
 
@@ -215,9 +230,9 @@ def build_level_chain(merged: Sequence[Any], bis: Sequence[Any],
     seg_ctrs = _strict_triples(segments, "high", "low", "start", "end")
     # A1 修订：只有 sub_of_center == null 的走势段才要求自带线段级中枢；
     # 被升级中枢跨过的走势段由其 sub_of_center 归属，不重复要求。
-    miss_rung = rung_center_problems(rungs, seg_ctrs)
+    miss_rung = rung_center_problems(rungs)
     if miss_rung:
-        raise LevelChainError(f"走势段内无线段级中枢（且无升级中枢归属）：{miss_rung[:8]}")
+        raise LevelChainError(f"走势段内无线段级中枢（且无升级/边界豁免）：{miss_rung[:8]}")
 
     rung_ctrs = _rung_triples(rungs)
     upper_segs = build_upper(rungs)

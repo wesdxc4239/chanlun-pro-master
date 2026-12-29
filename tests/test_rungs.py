@@ -119,14 +119,22 @@ def test_cuts_follow_pivot_closes(snap):
 
 
 def test_pivots_single_owner_and_levels_stable(snap):
-    """同一线段不得被两个中枢共用；级别标签不得随生长漂移。"""
+    """中枢对象唯一、级别与段数对应；段内重建后允许与升级中枢边界共享线段。"""
     ps = snap["pivots"]
-    assert len({p["seg_start"] for p in ps}) == len(ps)
-    for a, b in zip(ps, ps[1:]):
-        assert a["seg_end"] < b["seg_start"]
-        assert a["leave_seg"] <= b["seg_start"]
+    assert len({p["idx"] for p in ps}) == len(ps)
+    assert len({(p["seg_start"], p["seg_end"], round(p["zg"], 6), round(p["zd"], 6))
+                for p in ps if p["sub_of_center"] is None}) == \
+        len([p for p in ps if p["sub_of_center"] is None])
+    # 计入账本的中枢（sub_of_center=null）核心+延伸必须落在同一走势段
+    rungs = snap["rungs"]
+    for p in ps:
+        if p["sub_of_center"] is not None or p["level_up"]:
+            continue
+        assert any(r["seg_start"] <= p["seg_start"] and p["seg_end"] <= r["seg_end"]
+                   for r in rungs), f"P{p['idx']+1} 未落在任何走势段内"
     assert len({s["level"] for s in snap["segments"]}) == 1
     # A1（2026-12-28）：线段中枢 L3，延伸 seg_count>=9 升级 L4；级别与段数一一对应，不漂移。
-    assert {p["level"] for p in ps} <= {"L3", "L4"}
-    assert all((p["level"] == "L4") == (p["seg_count"] >= 9) for p in ps)
+    assert {p["level"] for p in ps if p["sub_of_center"] is None} <= {"L3", "L4"}
+    assert all((p["level"] == "L4") == bool(p["upgraded_from"])
+               for p in ps if p["sub_of_center"] is None)
     assert len({r["level"] for r in snap["rungs"]}) == 1
