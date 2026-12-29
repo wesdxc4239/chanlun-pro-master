@@ -13,8 +13,9 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 from .bi import BiBuilder, build_bis
 from .config import ChanConfig
 from .divergence import Divergence, DivergenceDetector
+from .divergence_a6 import build_divergences, legacy_guard
 from .fractal import FractalDetector, detect_fractals
-from .gates import AuditLog
+from .gates import AuditLog, StructureGateError
 from .inclusion import InclusionProcessor, process_inclusion_batch
 from .level_chain import (apply_center_layout, assert_no_l3_l4_overlap,
                           assert_no_ref_owned_violation, assert_no_same_level_overlap,
@@ -247,10 +248,17 @@ class ChanEngine:
         self.chain_cross_rung = chain_cross_rung(self.trends, self.pivots.pivots,
                                                  self.rungs.rungs)
         self.chain_head_reversals = chain_head_reversals(self.pivots.pivots, self.trends)
-        det = DivergenceDetector(self.cfg, self.cfg.level)
-        self.divergences = [d for d in (
-            det.detect(s.idx, segs, self.pivots.pivots, self.macd, self.bars)
-            for s in segs) if d is not None]
+        # PR2-A（A3+A6 终裁）：背驰按 19 条走势类型重建，旧 97 条归档 deprecated。
+        div_rep = build_divergences(self.cfg, self.trends, self.pivots.pivots,
+                                    segs, self.rungs.rungs, self.macd, self.bars)
+        self.divergence_report = div_rep
+        if div_rep["gate_violations"]:
+            raise StructureGateError("G10_DIV", "背驰结构门违规",
+                                     {"first": div_rep["gate_violations"][0]})
+        if div_rep["capacity_violations"] or legacy_guard(div_rep["divergences"]):
+            raise StructureGateError("G11_DIV", "背驰容量门违规",
+                                     {"first": (div_rep["capacity_violations"] or [
+                                         {"rule": "G11", "reason": "legacy 进入账本"}])[0]})
         # 高一级走势段：与 level_chain 共用唯一 Builder，不在报告脚本里另行拼装。
         upper = build_upper(self.rungs.rungs)
         gaps_out = [g.to_dict() for g in self.gap_report().gaps]
@@ -285,7 +293,9 @@ class ChanEngine:
             signature_groups=list(self.signature_groups),
             dedupe_events=list(self.dedupe_events),
             trends=[t.to_dict() for t in self.trends],
-            divergences=[d.to_dict() for d in self.divergences],
+            divergences=list(self.divergence_report["divergences"]),
+            divergence_report={k: v for k, v in self.divergence_report.items()
+                               if k != "divergences"},
             signals=[s.to_dict() for s in self.signals.signals],
             gaps=gaps_out,
             bars=[b.to_dict() for b in self.bars],

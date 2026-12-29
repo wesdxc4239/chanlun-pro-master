@@ -231,10 +231,13 @@ check("CHK-035", lv_names <= {"L1", "L2", "L3", "L4"} and "L4" in lv_names,
       "A1：线段中枢 L3，seg_count>=9 升级 L4；走势段 L3；周期名只作显示")
 
 # ============================================================ E. 背驰 / 买卖点
-check("CHK-040", len(snap.divergences) == len(rep) == 5,
-      "系统内两套背驰引擎在同一数据上结果一致",
-      f"engine.divergence={len(snap.divergences)} (trend={sum(1 for d in snap.divergences if d['kind']=='trend')}) vs v9={len(rep)}",
-      "chanstruct/divergence.py+engine 与 divergence_v9.py 是两套独立实现；demo 用的是 引擎中枢+v9力度 的第三种拼装")
+led = snap.divergences
+led_bad = [d for d in led if d.get("kind") not in ("TREND", "PAN")]
+check("CHK-040", not led_bad and len(led) <= 19 and len(rep) == 5,
+      "背驰账本按 A3+A6 重建（≤19 条），v9 的 5 条只作 legacy 归档比对",
+      f"engine ledger={len(led)} (TREND={sum(1 for d in led if d['kind']=='TREND')}, "
+      f"PAN={sum(1 for d in led if d['kind']=='PAN')}) vs legacy v9={len(rep)}",
+      "REBASELINE PR2-A-20261229：旧 97 条（divergence.py 线段级口径）整体归档 deprecated，不再与 v9 的 5 条逐条比对")
 v9_bad = []
 for d in DDIV:
     c = pivs[d["center"] - 1]
@@ -279,16 +282,13 @@ check("CHK-045", sig_kinds.get("buy3", 0) + sig_kinds.get("sell3", 0) == tp_n,
       "SignalBuilder 应输出 25 个三类点信号（buy3+sell3）",
       f"buy3+sell3={sig_kinds.get('buy3',0)+sig_kinds.get('sell3',0)} of {tp_n} third points; signals={dict(sig_kinds)}",
       "engine._on_segment 只在本次 changed 里找 state=='newborn'；延迟 _link_previous 把 prev 改 newborn 时 changed 只含新中枢，prev 永不发信号")
-engine_trend_div = [d for d in snap.divergences if d["kind"] == "trend"]
-leave_hit = 0
-for d in engine_trend_div:
-    lp = [p for p in pivs if p.seg_end < d["seg"]]
-    if lp and lp[-1].leave_seg == d["seg"]:
-        leave_hit += 1
+engine_trend_div = [d for d in snap.divergences if d["kind"] == "TREND"]
+leave_hit = sum(1 for d in engine_trend_div
+                if d.get("c_source") in ("depart_seg", "last_absorbed"))
 check("CHK-046", leave_hit == len(engine_trend_div),
-      "engine.divergence 每条 trend 背驰的 seg 必须是某中枢的离开段",
-      f"on_pivot_leave={leave_hit}/{len(engine_trend_div)}",
-      "DivergenceDetector._reference：prev_pivots[-1] 之后任意同向段 + p_prev2.seg_end+1 即判 trend，无 B0–B3 门")
+      "每条 TREND 背驰的 c 必须取 B 的引用位（depart_seg / last_absorbed）",
+      f"on_ref_slot={leave_hit}/{len(engine_trend_div)}",
+      "REBASELINE PR2-A-20261229：A6 候选序 depart_seg→last_absorbed；禁止 _same_dir_ref/跨段拼/用 a 代 b")
 # trend relation
 rel_zd = collections.Counter()
 for a, b in zip(pivs, pivs[1:]):

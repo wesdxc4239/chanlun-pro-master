@@ -1,0 +1,386 @@
+"""PR2-A：背驰重建（A3 + A6 终裁，2026-12-29）。
+
+**旧 97 条整体归档 deprecated**（由 `divergence.py` 的线段级旧口径产出），不进本账本、
+不作账本数、不得写成 97+15=112。
+
+新账本从 19 条走势类型（10 TREND + 9 PAN）重建：
+
+- **A3 层级**：L3 的 a/b/c 用线段，L4 用走势段（rung）；两级独立、不跨级比较；
+- **A6 比较对象**：趋势链取末两中枢 A、B，`b=pick_departure(A,dir)`、
+  `c=pick_departure(B,dir)`，候选序 `depart_seg` → `last_absorbed`；
+  禁止 `_same_dir_ref` 当 b、禁止跨段拼、禁止用 a 代 b；
+- **G10 修订**：删掉「b/c 首尾相接」（b 是 A→B 连接段，中间隔着 B，本就不相邻），
+  改为校验 b 是 A→B 连接段、c 是 B 离开段、A/B 同链相邻、b/c 同向同级同链、
+  b 在 c 前、b≠c；c 可为 `last_absorbed`；
+- **new_extreme 必需**（range 口径）：up `c.hi > b.hi`、down `c.lo < b.lo`，
+  失败**真删**（不进 `divergences[]`、不进信号），只在 `div_rejects[]` 记原因与 c 锚点；
+- **引用角色**：b/c 落在 L4 吸收段时允许（`b_owned_by`），但落在 L4 **核心**内则
+  reject `b_owned_by_core`（防 P34/P44 型重复对象复发）；
+- **L4 独立成账**：`level=L4`，去重键含 level，不替代 L3；
+- **PAN 只诊断**：`kind=PAN`、`role=diagnostic`，比 b（离开）vs a（进入），
+  A4 签字前不产生买卖点、不进 signals；
+- **G11 容量**：每趋势链 ≤1 TREND、每盘整链 ≤1 PAN、合计 ≤19、
+  `legacy_v9_97_in_ledger == 0`。
+"""
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from .config import ChanConfig
+from .divergence import BaseScorer
+from .macd import Macd
+from .types import Bar, Pivot, Segment, Trend
+
+WEIGHTS = {"amplitude": 0.4, "area": 0.4, "slope": 0.2}
+OPPOSITE = {"up": "down", "down": "up"}
+MAX_TOTAL = 19
+MAX_TREND = 10
+MAX_TREND_L4 = 3
+
+
+# ---------------------------------------------------------------- 单位与度量
+def _metrics(unit: Dict[str, Any], macd: Macd, bars: Sequence[Bar]) -> Dict[str, float]:
+    i0, i1 = unit["bars"]
+    lo, hi = min(i0, i1), max(i0, i1)
+    duration = max(1, hi - lo + 1)
+    rlo = min(bars[j].low for j in range(lo, hi + 1))
+    rhi = max(bars[j].high for j in range(lo, hi + 1))
+    amp = rhi - rlo
+    return {"amplitude": amp, "duration": float(duration),
+            "area": macd.abs_area(lo, hi), "slope": amp / duration,
+            "hi": rhi, "lo": rlo}
+
+
+def _unit_seg(idx: int, segments: Sequence[Segment]) -> Dict[str, Any]:
+    s = segments[idx]
+    i0, i1 = sorted((s.start.extreme_src, s.end.extreme_src))
+    return {"type": "seg", "idx": idx, "span": [idx, idx], "bars": [i0, i1],
+            "direction": s.direction, "level": "L3"}
+
+
+def _unit_rung(rung: Any, segments: Sequence[Segment]) -> Dict[str, Any]:
+    s0, s1 = segments[rung.seg_start], segments[rung.seg_end]
+    i0 = min(s0.start.extreme_src, s0.end.extreme_src)
+    i1 = max(s1.start.extreme_src, s1.end.extreme_src)
+    return {"type": "rung", "idx": rung.idx, "span": [rung.seg_start, rung.seg_end],
+            "bars": [i0, i1], "direction": rung.direction, "level": "L4"}
+
+
+def pick_departure(pivot: Pivot, direction: str,
+                   segments: Sequence[Segment]) -> Tuple[Optional[int], str]:
+    """A6 候选序：`depart_seg`（leave_seg）→ `last_absorbed`（seg_end）。
+
+    返回 (线段下标, 来源)；来源 ∈ {"depart_seg","last_absorbed","missing"}。
+    禁止用 `_same_dir_ref`（隔段同向）与 `enter_seg` 当 b。
+    """
+    for src, idx in (("depart_seg", getattr(pivot, "leave_seg", None)),
+                     ("last_absorbed", pivot.seg_end)):
+        if idx is None or not (0 <= idx < len(segments)):
+            continue
+        if segments[idx].direction == direction:
+            return idx, src
+    return None, "missing"
+
+
+# ---------------------------------------------------------------- 主构建
+def build_divergences(
+    cfg: ChanConfig,
+    trends: Sequence[Trend],
+    pivots: Sequence[Pivot],
+    segments: Sequence[Segment],
+    rungs: Sequence[Any],
+    macd: Macd,
+    bars: Sequence[Bar],
+    scorer: Optional[BaseScorer] = None,
+) -> Dict[str, Any]:
+    scorer = scorer or BaseScorer()
+    by_id = {p.idx: p for p in pivots}
+    rung_of_seg: Dict[int, Any] = {}
+    for r in rungs:
+        for i in range(r.seg_start, r.seg_end + 1):
+            rung_of_seg.setdefault(i, r)
+
+    def unit_of(seg_idx: Optional[int], level: str) -> Optional[Dict[str, Any]]:
+        if seg_idx is None:
+            return None
+        if level == "L3":
+            return _unit_seg(seg_idx, segments)
+        r = rung_of_seg.get(seg_idx)
+        return _unit_rung(r, segments) if r is not None else None
+
+    def owner_core(seg_idx: int) -> Optional[int]:
+        """该线段若被 L4 拥有且落在其核心 3 段内 → 返回 owner id。"""
+        oid = getattr(segments[seg_idx], "owned_by", None)
+        if oid is None:
+            return None
+        o = by_id.get(oid - 1)
+        if o is None or o.level != "L4":
+            return None
+        core_end = o.seg_start + cfg.pivot_min_segments - 1
+        return oid if o.seg_start <= seg_idx <= core_end else None
+
+    ledger: List[Dict[str, Any]] = []
+    rejects: List[Dict[str, Any]] = []
+    funnel = {"trend_types": 0, "pan_types": 0, "not_in_chain": 0, "b_missing": 0,
+              "a_missing": 0, "c_invalid": 0, "b_eq_c": 0, "no_new_extreme": 0,
+              "not_weaker": 0, "b_owned_by_core": 0, "gate_violation": 0,
+              "accepted_trend": 0, "accepted_pan": 0}
+    gate: List[Dict[str, Any]] = []
+    seen: set = set()
+
+    for t in trends:
+        ms = [by_id[i] for i in t.pivots if i in by_id]
+        if t.kind == "trend":
+            funnel["trend_types"] += 1
+            if len(ms) != len(t.pivots) or len(ms) < 2:
+                funnel["not_in_chain"] += 1
+                continue
+            A, B = ms[-2], ms[-1]
+            b_seg, b_src = pick_departure(A, t.direction, segments)
+            c_seg, c_src = pick_departure(B, t.direction, segments)
+            a_seg = None
+            kind, role, ref_dir = "TREND", "signal", t.direction
+        else:
+            funnel["pan_types"] += 1
+            if len(ms) != len(t.pivots) or len(ms) != 1:
+                funnel["not_in_chain"] += 1
+                continue
+            A = B = ms[0]
+            b_seg, b_src = pick_departure(B, t.direction, segments)
+            a_seg, c_src = pick_departure(B, OPPOSITE[t.direction], segments)
+            c_seg = None
+            kind, role, ref_dir = "PAN", "diagnostic", t.direction
+
+        if b_seg is None:
+            funnel["b_missing"] += 1
+            rejects.append({"reason": "b_missing", "chain": t.idx, "level": t.level,
+                            "kind": kind, "pivots": [p.idx + 1 for p in ms]})
+            continue
+        if kind == "PAN" and a_seg is None:
+            funnel["a_missing"] += 1
+            rejects.append({"reason": "a_missing", "chain": t.idx, "level": t.level,
+                            "kind": kind, "pivots": [p.idx + 1 for p in ms]})
+            continue
+        b_u = unit_of(b_seg, t.level)
+        ref_seg = c_seg if kind == "TREND" else a_seg
+        r_u = unit_of(ref_seg, t.level)
+        if b_u is None or r_u is None:
+            funnel["c_invalid"] += 1
+            rejects.append({"reason": "c_invalid", "chain": t.idx, "level": t.level,
+                            "kind": kind, "b": b_seg, "c": ref_seg})
+            continue
+        if b_u["type"] == "rung" and r_u["type"] == "rung" and b_u["idx"] == r_u["idx"]:
+            funnel["b_eq_c"] += 1
+            rejects.append({"reason": "b_eq_c", "chain": t.idx, "level": t.level,
+                            "kind": kind, "unit": b_u["idx"],
+                            "anchor": {"b": b_seg, "ref": ref_seg}})
+            continue
+        if b_u["type"] == "seg" and r_u["type"] == "seg" and b_u["idx"] == r_u["idx"]:
+            funnel["b_eq_c"] += 1
+            rejects.append({"reason": "b_eq_c", "chain": t.idx, "level": t.level,
+                            "kind": kind, "anchor": {"b": b_seg, "ref": ref_seg}})
+            continue
+        core = owner_core(b_seg)
+        if core is not None:
+            funnel["b_owned_by_core"] += 1
+            rejects.append({"reason": "b_owned_by_core", "chain": t.idx,
+                            "level": t.level, "kind": kind, "b": b_seg,
+                            "b_owned_by": core,
+                            "anchor": {"c": ref_seg}})
+            continue
+
+        # 比较方向：TREND 比 c/b（c=离开段、b=进入段）；PAN 比 b/a
+        cur_u, ref_u = (r_u, b_u) if kind == "TREND" else (b_u, r_u)
+        cm, rm = _metrics(cur_u, macd, bars), _metrics(ref_u, macd, bars)
+        score = scorer.score(cm, rm)
+        anchor = {"level": t.level, "kind": kind, "b": b_u["idx"],
+                  "cur": cur_u["idx"], "ref": ref_u["idx"], "chain": t.idx}
+        # new_extreme 必需（range 口径）：cur 必须创新极值且力度更弱
+        ok_ext = (cm["hi"] > rm["hi"]) if ref_dir == "up" else (cm["lo"] < rm["lo"])
+        if not ok_ext:
+            funnel["no_new_extreme"] += 1
+            rejects.append({"reason": "no_new_extreme", "c_anchor": anchor,
+                            "cur_hi": round(cm["hi"], 2), "cur_lo": round(cm["lo"], 2),
+                            "ref_hi": round(rm["hi"], 2), "ref_lo": round(rm["lo"], 2),
+                            "direction": ref_dir, "bars": cur_u["bars"]})
+            continue
+        if score >= cfg.divergence_threshold:
+            funnel["not_weaker"] += 1
+            rejects.append({"reason": "not_weaker", "c_anchor": anchor,
+                            "score": round(score, 4)})
+            continue
+
+        key = (t.level, kind, cur_u["idx"], ref_u["idx"])
+        if key in seen:
+            funnel["gate_violation"] += 1
+            gate.append({"rule": "G11", "reason": "去重键重复（含 level）",
+                         "key": list(key)})
+            continue
+        seen.add(key)
+
+        g10 = (_g10_trend(t, A, B, b_seg, ref_seg, b_u, r_u, segments)
+               if kind == "TREND" else _g10_pan(t, B, b_seg, a_seg, b_u, r_u, segments))
+        if g10:
+            funnel["gate_violation"] += len(g10)
+            gate.extend(g10)
+            continue
+
+        span_cur, span_ref = b_u["span"], r_u["span"]
+        rec = {
+            "level": t.level,
+            "kind": kind,
+            "role": role,
+            "emits_signal": False,          # A4 未签：本轮不产生买卖点
+            "direction": ref_dir,
+            "chain": t.idx,
+            "pivots": [p.idx + 1 for p in ms],
+            "pivot_ids": [p.idx for p in ms],
+            "b": b_u["idx"], "b_unit": b_u["type"],
+            "b_seg": b_seg, "b_span": span_cur, "b_source": b_src,
+            "score": round(score, 4),
+            "threshold": cfg.divergence_threshold,
+            "new_extreme": {"pass": True,
+                            "cur_hi": round(cm["hi"], 2), "cur_lo": round(cm["lo"], 2),
+                            "ref_hi": round(rm["hi"], 2), "ref_lo": round(rm["lo"], 2)},
+            "b_owned_by": getattr(segments[b_seg], "owned_by", None),
+            "cur_metrics": {k: round(v, 4) for k, v in cm.items()},
+            "ref_metrics": {k: round(v, 4) for k, v in rm.items()},
+            "b_bars": list(b_u["bars"]),
+            "position_bar": int(b_u["bars"][1]),
+            "verdict_bar": int(max(b_u["bars"][1], r_u["bars"][1])),
+            "config_hash": cfg.hash,
+        }
+        if kind == "TREND":
+            rec.update({"c": r_u["idx"], "c_unit": r_u["type"], "c_seg": ref_seg,
+                        "c_span": span_ref, "c_source": c_src,
+                        "c_owned_by": getattr(segments[ref_seg], "owned_by", None),
+                        "c_bars": list(r_u["bars"]),
+                        "anchor_span": span_ref,
+                        "rule": "a+A+b+B+c，c 弱于 b（A6：b/c 各取所属中枢离开段）"})
+        else:
+            rec.update({"a": r_u["idx"], "a_unit": r_u["type"], "a_seg": ref_seg,
+                        "a_span": span_ref, "a_source": c_src,
+                        "a_owned_by": getattr(segments[ref_seg], "owned_by", None),
+                        "a_bars": list(r_u["bars"]),
+                        "anchor_span": span_cur,
+                        "rule": "a+A+b，b 弱于 a（盘整背驰，仅诊断）"})
+        ledger.append(rec)
+        funnel["accepted_trend" if kind == "TREND" else "accepted_pan"] += 1
+
+    # ---- nested：L4 的 c 内包含 L3 背驰（只诊断，不合并计数）
+    l3 = [d for d in ledger if d["level"] == "L3"]
+    for d in ledger:
+        if d["level"] != "L4":
+            continue
+        a0, a1 = d["c_span"]
+        inner = [x for x in l3 if a0 <= x["c"] <= a1]
+        if inner:
+            d["nested"] = [{"level": "L3", "kind": x["kind"], "c": x["c"]} for x in inner]
+    nested = [{"l4_c": d["c"], "c_span": d["c_span"],
+               "l3": [x["c"] for x in d["nested"]]}
+              for d in ledger if d["level"] == "L4" and d.get("nested")]
+
+    # ---- 级别一致性（a/b/c/背驰四级一致）
+    lvl_viol = []
+    for d in ledger:
+        want = "seg" if d["level"] == "L3" else "rung"
+        if d["b_unit"] != want:
+            lvl_viol.append({"div": d["b"], "level": d["level"], "reason": "b 单位与级别不符"})
+        ref_unit = d.get("c_unit") if d["kind"] == "TREND" else d.get("a_unit")
+        if ref_unit != want:
+            lvl_viol.append({"div": d["b"], "level": d["level"], "reason": "参照单位与级别不符"})
+    cross = [{"level": d["level"], "b": d["b"], "ref": d.get("c", d.get("a")),
+              "reason": "b/参照不同级"}
+             for d in ledger
+             if d["level"] != ("L3" if d["b_unit"] == "seg" else "L4")]
+
+    # ---- G11 容量
+    cap: List[Dict[str, Any]] = []
+    per_chain: Dict[Tuple[int, str], int] = {}
+    for d in ledger:
+        per_chain[(d["chain"], d["kind"])] = per_chain.get((d["chain"], d["kind"]), 0) + 1
+    for (ch, kd), n in per_chain.items():
+        if n > 1:
+            cap.append({"rule": "G11", "reason": f"每链 ≤1 {kd}", "chain": ch, "n": n})
+    total = len(ledger)
+    if total > MAX_TOTAL:
+        cap.append({"rule": "G11", "reason": f"总数 {total} > {MAX_TOTAL}"})
+    n_trend = sum(1 for d in ledger if d["kind"] == "TREND")
+    n_l4_trend = sum(1 for d in ledger if d["kind"] == "TREND" and d["level"] == "L4")
+    if n_trend > MAX_TREND:
+        cap.append({"rule": "G11", "reason": f"TREND {n_trend} > {MAX_TREND}"})
+    if n_l4_trend > MAX_TREND_L4:
+        cap.append({"rule": "G11", "reason": f"L4 TREND {n_l4_trend} > {MAX_TREND_L4}"})
+
+    ledger.sort(key=lambda d: (d["anchor_span"][1], d["level"], d["kind"]))
+    return {
+        "divergences": ledger,
+        "rejects": rejects,
+        "funnel": funnel,
+        "gate_violations": gate,
+        "capacity_violations": cap,
+        "level_violations": lvl_viol,
+        "cross_level_compare": cross,
+        "nested": nested,
+        "by_level": {lv: [d for d in ledger if d["level"] == lv] for lv in ("L3", "L4")},
+        "by_kind": {kd: [d for d in ledger if d["kind"] == kd] for kd in ("TREND", "PAN")},
+    }
+
+
+def _g10_trend(t: Trend, A: Pivot, B: Pivot, b_seg: int, c_seg: int,
+               b_u: Dict[str, Any], c_u: Dict[str, Any],
+               segments: Sequence[Segment]) -> List[Dict[str, Any]]:
+    """G10（修订）：b 是 A→B 连接段、c 是 B 离开段、A/B 同链相邻、b/c 同向同级、
+    b 在 c 前、b≠c；c 可为 last_absorbed。**不校验首尾相接**（b 中间隔着 B）。"""
+    out: List[Dict[str, Any]] = []
+    tag = {"rule": "G10", "chain": t.idx, "kind": "TREND", "level": t.level,
+           "b": b_u["idx"], "c": c_u["idx"]}
+    if b_u["idx"] == c_u["idx"] and b_u["type"] == c_u["type"]:
+        out.append({**tag, "reason": "b == c"})
+    if b_u["span"][1] >= c_u["span"][0]:
+        out.append({**tag, "reason": "b 不在 c 之前"})
+    if b_u["level"] != c_u["level"] or b_u["level"] != t.level:
+        out.append({**tag, "reason": "b/c 与背驰级别不一致"})
+    if segments[b_seg].direction != segments[c_seg].direction:
+        out.append({**tag, "reason": "b/c 不同向"})
+    elif segments[b_seg].direction != t.direction:
+        out.append({**tag, "reason": "b/c 方向与趋势方向不一致"})
+    if B.seg_start <= A.seg_end:
+        out.append({**tag, "reason": "A/B 不相邻"})
+    # b 必须取 A 的引用位（depart_seg 或 last_absorbed），且不越过 B 起点
+    if b_seg not in (getattr(A, "leave_seg", None), A.seg_end):
+        out.append({**tag, "reason": "b 不在 A 的引用位（depart/last_absorbed）"})
+    if b_seg > B.seg_start:
+        out.append({**tag, "reason": "b 越过 B 起点（不是 A→B 连接段）"})
+    # c 是 B 的离开段，或 B 的 last_absorbed
+    if c_seg != getattr(B, "leave_seg", None) and c_seg != B.seg_end:
+        out.append({**tag, "reason": "c 不是 B 的离开段（也非 last_absorbed）"})
+    return out
+
+
+def _g10_pan(t: Trend, C: Pivot, b_seg: int, a_seg: int,
+             b_u: Dict[str, Any], a_u: Dict[str, Any],
+             segments: Sequence[Segment]) -> List[Dict[str, Any]]:
+    """PAN：b 是 C 的离开段，a 是 C 的进入侧（反方向），a 在 b 前，a≠b。"""
+    out: List[Dict[str, Any]] = []
+    tag = {"rule": "G10", "chain": t.idx, "kind": "PAN", "level": t.level,
+           "b": b_u["idx"], "a": a_u["idx"]}
+    if a_u["idx"] == b_u["idx"] and a_u["type"] == b_u["type"]:
+        out.append({**tag, "reason": "a == b"})
+    if a_u["span"][1] >= b_u["span"][0]:
+        out.append({**tag, "reason": "a 不在 b 之前"})
+    if a_u["level"] != b_u["level"] or b_u["level"] != t.level:
+        out.append({**tag, "reason": "a/b 与背驰级别不一致"})
+    if segments[a_seg].direction == segments[b_seg].direction:
+        out.append({**tag, "reason": "a/b 同向（盘整背驰须反向进入）"})
+    if segments[b_seg].direction != t.direction:
+        out.append({**tag, "reason": "b 方向与链方向不一致"})
+    if b_u["span"][0] < C.seg_end:
+        out.append({**tag, "reason": "b 不是 C 的离开段"})
+    return out
+
+
+def legacy_guard(ledger: Sequence[Dict[str, Any]]) -> int:
+    """G11：旧 v9/97 条口径的条目不得出现在账本里。"""
+    return sum(1 for d in ledger
+               if d.get("kind") in ("trend", "consolidation", "quasi"))

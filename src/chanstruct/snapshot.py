@@ -44,6 +44,7 @@ class StructureSnapshot:
     dedupe_events: List[Dict[str, Any]] = field(default_factory=list)
     trends: List[Dict[str, Any]] = field(default_factory=list)
     divergences: List[Dict[str, Any]] = field(default_factory=list)
+    divergence_report: Dict[str, Any] = field(default_factory=dict)
     signals: List[Dict[str, Any]] = field(default_factory=list)
     gaps: List[Dict[str, Any]] = field(default_factory=list)
     bars: List[Dict[str, Any]] = field(default_factory=list)
@@ -79,6 +80,7 @@ class StructureSnapshot:
             "dedupe_events": self.dedupe_events,
             "trends": self.trends,
             "divergences": self.divergences,
+            "divergence_report": self.divergence_report,
             "signals": self.signals,
             "gaps": self.gaps,
             "bars": self.bars,
