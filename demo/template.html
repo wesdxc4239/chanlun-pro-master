@@ -592,6 +592,8 @@ function renderDiv(){
         score ${fmt(d.score,4)} / 阈值 ${d.threshold}<br>
         new_extreme ${ne.pass?'PASS':'FAIL'}（c_hi ${fmt(ne.cur_hi)} vs b_hi ${fmt(ne.ref_hi)}；c_lo ${fmt(ne.cur_lo)} vs b_lo ${fmt(ne.ref_lo)}）·
         position_bar ${d.position_bar} · verdict_bar ${d.verdict_bar} ·
+        b窗口 ${(d.b_window||[]).join('..')}${d.window_trim&&d.window_trim.b&&d.window_trim.b.applied?'（已裁至 B.s1）':''} ·
+        c窗口 ${(d.c_window||[]).join('..')}${d.window_trim&&d.window_trim.c&&d.window_trim.c.applied?` → 裁至 ${d.window_trim.c.after.join('..')}（−${d.window_trim.c.clipped_bars}）${d.window_trim.c.degenerate?' <span class="tag warn">degenerate</span>':''}`:''} ·
         macd_params <span class="mono">[${(d.macd_params||[]).join(',')}]</span> ·
         emits_signal <b>${d.emits_signal}</b>
       </div>
@@ -614,8 +616,9 @@ function renderSigEvidence(){
         （不是 s/sp）·
         <b>confirm</b> = 源段 <span class="mono">c1</span> → <span class="mono">${x.confirmed_at}</span>
         （不是 e+1）·
-        <b>position_bar</b> <span class="mono">${x.position_bar}</span> = born_at <span class="mono">${x.born_at}</span> ·
-        <b>verdict_bar</b> <span class="mono">${x.verdict_bar}</span> ·
+        <b>position_bar</b> <span class="mono">${x.position_bar}</span> = born_at <span class="mono">${x.born_at}</span> =
+        <b>struct_verdict_bar</b> <span class="mono">${x.struct_verdict_bar}</span>（结构成立 = c.e）·
+        <b>terminal_bar</b> <span class="mono">${x.terminal_bar}</span>（状态机终态）·
         <b>失效</b> 严格 ${x.dir==='down'?'high &gt;':'low &lt;'} anchor → bar <span class="mono">${x.invalidated_at??'—'}</span> ·
         <b>macd_params</b> <span class="mono">[${(x.macd_params||[]).join(',')}]</span> ·
         emits_signal <b>${x.emit}</b>
@@ -643,12 +646,13 @@ function renderRejects(){
 }
 function renderSignals(){
   $('#sigTable').innerHTML=`<table><thead><tr><th>类</th><th>kind</th><th>级</th><th>向</th><th>价</th>
-    <th>position_bar</th><th>verdict_bar</th><th>born_at</th><th>confirmed_at</th><th>invalidated_at</th><th>state</th><th>emit</th></tr></thead><tbody>`+
+    <th>position_bar</th><th>struct_verdict_bar</th><th>terminal_bar</th><th>born_at</th><th>confirmed_at</th><th>invalidated_at</th><th>state</th><th>emit</th></tr></thead><tbody>`+
     D.signals.map(x=>`<tr>
       <td class="mono">${x.cls}</td><td class="mono">${x.kind}</td>
       <td><span class="tag ${x.lv}">${x.lv}</span></td><td>${x.dir==='up'?'↑':'↓'}</td>
       <td class="mono">${fmt(x.price)}</td>
-      <td class="mono">${x.position_bar}</td><td class="mono">${x.verdict_bar}</td>
+      <td class="mono">${x.position_bar}</td><td class="mono">${x.struct_verdict_bar}</td>
+      <td class="mono">${x.terminal_bar}</td>
       <td class="mono">${x.born_at}</td><td class="mono">${x.confirmed_at??'—'}</td>
       <td class="mono">${x.invalidated_at??'—'}</td>
       <td><span class="tag ${x.state==='CONFIRMED'?'ok':'bad'}">${x.state}</span></td>
@@ -705,6 +709,11 @@ function selfCheck(){
   add('三类点 ≤ 有封口中枢', 1, D.signals.filter(x=>x.cls===3).length<=c.pivots_with_seal?1:0);
   add('G20 违规', 0, D.counts.g20);
   add('G19 违规', 0, D.counts.g19);
+  add('G19-a 四字段(position=born=struct)', 0,
+    D.signals.filter(x=>!(x.position_bar===x.born_at&&x.born_at===x.struct_verdict_bar)).length);
+  add('G19-b 四字段(confirm=c1, <=terminal)', 0,
+    D.signals.filter(x=>!(x.confirmed_at!=null&&x.terminal_bar!=null&&
+      x.confirmed_at===x.src.confirmed_at&&x.born_at<=x.confirmed_at&&x.confirmed_at<=x.terminal_bar)).length);
   add('G21 违规', 0, D.counts.g21);
   add('buy 生于上行趋势', 0, D.counts.buy_born_on_up_trend);
   add('sell 生于下行趋势', 0, D.counts.sell_born_on_down_trend);

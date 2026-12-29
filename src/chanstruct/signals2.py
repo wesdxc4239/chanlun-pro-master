@@ -12,9 +12,10 @@
   **L3 = 线段端点、L4 = rung 端点**（G20），混用记 `anchor_not_level_end`；
   L4 回抽 rung 重新进入中枢区间 → `pullback_reentered`，剔除；
   去重键 = `pivot_id`（每中枢 ≤1 条），重复进 `duplicate_third`。
-- 四字段（G19）：`position_bar == born_at`、`confirmed_at == 源段 c1`、
-  `born_at <= confirmed_at <= verdict_bar`；游标语义
-  `< born 不可见 / [born, confirmed) CANDIDATE / [confirmed, verdict) CONFIRMED / >= verdict 终态`。
+- 四字段（G19，A4b-① 拆两条）：
+  a) `position_bar == born_at == struct_verdict_bar`（结构成立 bar：一类点 = `c.e`）；
+  b) `confirmed_at == 源段 c1` 且 `born_at <= confirmed_at <= terminal_bar`（状态机终态 bar）；
+  游标语义 `< born 不可见 / [born, confirmed) CANDIDATE / [confirmed, terminal) CONFIRMED / >= terminal 终态`。
 - `emits_signal=False`（A4b/A5 未签）：只做账本与状态，不产生交易指令。
 
 旧 51 条流式信号（`signals.py` 产出）整表归档 `deprecated`，不混入本账本。
@@ -38,7 +39,7 @@ def _resolve(bars: Sequence[Bar], born: int, confirmed_at: int,
 
     - `confirmed_at` 来自源段/源 rung 的 `c1`，不在此处推断；
     - 失效：买点 `low < invalid_line`，卖点 `high > invalid_line`（严格越界）；
-    - `verdict_bar` 为终态判定 bar（失效那根；未失效则观察窗末根）。
+    - `terminal_bar` 为终态判定 bar（失效那根；未失效则观察窗末根）。
     """
     if confirmed_at < born:
         raise ValueError(f"confirmed_at({confirmed_at}) < born_at({born})")
@@ -48,17 +49,19 @@ def _resolve(bars: Sequence[Bar], born: int, confirmed_at: int,
         b = bars[j]
         if (b.low < invalid_line) if bullish else (b.high > invalid_line):
             return {"state": "INVALIDATED", "invalidated_at": j,
-                    "expired_at": None, "verdict_bar": j}
+                    "expired_at": None, "terminal_bar": j}
     return {"state": "CONFIRMED", "invalidated_at": None,
-            "expired_at": None, "verdict_bar": stop}
+            "expired_at": None, "terminal_bar": stop}
 
 
 def _finalize(rec: Dict[str, Any], bars: Sequence[Bar], born: int,
               confirmed_at: int, bullish: bool, invalid_line: float) -> Dict[str, Any]:
+    """四字段落盘：`position_bar = born_at = struct_verdict_bar`，`terminal_bar` 单独命名。"""
     st = _resolve(bars, born, confirmed_at, bullish, invalid_line)
-    rec.update({"position_bar": born, "born_at": born, "confirmed_at": confirmed_at,
+    rec.update({"position_bar": born, "born_at": born,
+                "struct_verdict_bar": born, "confirmed_at": confirmed_at,
                 "invalidated_at": st["invalidated_at"], "expired_at": st["expired_at"],
-                "verdict_bar": st["verdict_bar"], "state": st["state"]})
+                "terminal_bar": st["terminal_bar"], "state": st["state"]})
     return rec
 
 
@@ -310,30 +313,40 @@ def third_class(pivots: Sequence[Pivot], segs: Sequence[Segment],
     return {"review": rows, "signals": keep}
 
 
-# ---------------------------------------------------------------- G19 四字段
-def assert_four_fields(signals: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """G19：`position_bar == born_at`、`confirmed_at == 源段 c1`、
-    `born_at <= confirmed_at <= verdict_bar`；违反即抛错（不许静默）。"""
-    bad: List[Dict[str, Any]] = []
+# ---------------------------------------------------------------- G19 四字段（两条断言）
+def assert_four_fields(signals: Sequence[Dict[str, Any]]) -> Dict[str, List[Dict[str, Any]]]:
+    """G19 拆两条（A4b-①）：
+
+    - G19-a：`position_bar == born_at == struct_verdict_bar`（结构成立 bar）；
+    - G19-b：`confirmed_at == 源段 c1` 且 `born_at <= confirmed_at <= terminal_bar`（终态 bar）。
+
+    违反即抛错（不许静默）。`struct_verdict_bar` 与 `terminal_bar` 命名分立，
+    前者是结构判定点，后者是状态机终态点。
+    """
+    bad_a: List[Dict[str, Any]] = []
+    bad_b: List[Dict[str, Any]] = []
     for x in signals:
         pos, born = x["position_bar"], x["born_at"]
-        conf, verdict = x.get("confirmed_at"), x.get("verdict_bar")
+        svb, term = x.get("struct_verdict_bar"), x.get("terminal_bar")
+        conf = x.get("confirmed_at")
         src_conf = (x.get("source") or {}).get("confirmed_at")
-        if pos != born:
-            bad.append({"kind": x["kind"], "bar": x["bar"], "rule": "G19",
-                        "field": "position_bar!=born_at", "position_bar": pos,
-                        "born_at": born})
+        if not (pos == born == svb):
+            bad_a.append({"kind": x["kind"], "bar": x["bar"], "rule": "G19-a",
+                          "field": "position_bar==born_at==struct_verdict_bar",
+                          "position_bar": pos, "born_at": born,
+                          "struct_verdict_bar": svb})
         if conf is None or src_conf is None or conf != src_conf:
-            bad.append({"kind": x["kind"], "bar": x["bar"], "rule": "G19",
-                        "field": "confirmed_at!=源段 c1", "confirmed_at": conf,
-                        "source_confirmed_at": src_conf})
-        if conf is None or verdict is None or not (born <= conf <= verdict):
-            bad.append({"kind": x["kind"], "bar": x["bar"], "rule": "G19",
-                        "field": "born<=confirmed<=verdict", "born_at": born,
-                        "confirmed_at": conf, "verdict_bar": verdict})
-    if bad:
-        raise ValueError(f"G19 四字段违规 {len(bad)} 条: {bad[:3]}")
-    return bad
+            bad_b.append({"kind": x["kind"], "bar": x["bar"], "rule": "G19-b",
+                          "field": "confirmed_at!=源段 c1", "confirmed_at": conf,
+                          "source_confirmed_at": src_conf})
+        if conf is None or term is None or not (born <= conf <= term):
+            bad_b.append({"kind": x["kind"], "bar": x["bar"], "rule": "G19-b",
+                          "field": "born<=confirmed<=terminal_bar", "born_at": born,
+                          "confirmed_at": conf, "terminal_bar": term})
+    if bad_a or bad_b:
+        raise ValueError(f"G19 违规 a={len(bad_a)} b={len(bad_b)}: "
+                         f"{(bad_a + bad_b)[:3]}")
+    return {"g19a": bad_a, "g19b": bad_b}
 
 
 # ---------------------------------------------------------------- G20 一枢一点 + 级别端点
@@ -455,11 +468,14 @@ def build_signals(cfg: ChanConfig, divergences: Sequence[Dict[str, Any]],
                                   for x in deduped["signals"]}),
             "pivots_with_seal": pivots_with_seal,
             "duplicate_third": len(deduped["duplicate_third"]),
-            "four_field_violations": len(four_violations),
+            "four_field_violations": len(four_violations["g19a"]) + len(four_violations["g19b"]),
             "anchor_not_level_end": sum(1 for r in third["review"]
                                         if r.get("anchor_is_level_end") is False),
             "direction_violations": len(direction_violations),
-            "g19": len(four_violations), "g20": len(anchor_violations),
+            "g19": len(four_violations["g19a"]) + len(four_violations["g19b"]),
+            "g19a": len(four_violations["g19a"]),
+            "g19b": len(four_violations["g19b"]),
+            "g20": len(anchor_violations),
             "g21": len(direction_violations),
             "buy_born_on_up_trend": sum(
                 1 for x in signals

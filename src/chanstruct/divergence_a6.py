@@ -66,6 +66,13 @@ def _unit_rung(rung: Any, segments: Sequence[Segment]) -> Dict[str, Any]:
             "bars": [i0, i1], "direction": rung.direction, "level": "L4"}
 
 
+def pivot_bounds(pivot: Pivot, segments: Sequence[Segment]) -> Tuple[int, int]:
+    """中枢在 bar 轴上的边界：`s1` = 首段起点、`e1` = 末段终点（与页面 canon 一致）。"""
+    s1 = int(segments[pivot.seg_start].start.extreme_src)
+    e1 = int(segments[pivot.seg_end].end.extreme_src)
+    return s1, e1
+
+
 def pick_departure(pivot: Pivot, direction: str,
                    segments: Sequence[Segment]) -> Tuple[Optional[int], str]:
     """A6 候选序：`depart_seg`（leave_seg）→ `last_absorbed`（seg_end）。
@@ -440,8 +447,43 @@ def build_divergences(
                                 "gap_seg": b_pick["gap_seg"]})
                 continue
 
+        # A4b-①（2026-12-29）：b/c 窗口不得包含 B 的中枢震荡区。
+        # 只裁力度度量窗口（amplitude/slope/area/dif/dea），结构锚点（position/verdict）不变。
+        s1, e1 = pivot_bounds(B, segments)
+        if (kind == "TREND" and r_u["type"] == "seg"
+                and c_seg is not None and c_seg == B.seg_end):
+            # L3：c 本身就是 B 的最后一条被吸收段（last_absorbed 引用位），
+            # 此时 e1 == c 的终点，若不回退会把 c 裁成 0 长度
+            e1 = min(e1, int(min(r_u["bars"])))
+        b_win = [min(b_u["bars"]), max(b_u["bars"])]
+        window_trim: Dict[str, Any] = {
+            "b": {"before": list(b_win), "bound_s1": s1,
+                  "b_seg_end": int(segments[b_seg].end.extreme_src), "applied": False},
+            "c": None}
+        # b 段本身不得伸进 B：段终点越过 B.s1 **且** 度量窗口横跨 B.s1 才截断
+        # （段终点 ≤ B.s1 时窗口虽长于段，也不属于「伸入 B 内部」；PAN 的 b 在 B 之后，不受影响）
+        if (window_trim["b"]["b_seg_end"] > s1
+                and b_win[0] < s1 < b_win[1]):
+            window_trim["b"].update({"applied": True, "after": [b_win[0], s1],
+                                     "clipped_bars": b_win[1] - s1})
+            b_win = [b_win[0], s1]
+        else:
+            window_trim["b"]["after"] = list(b_win)
+        c_win = None
+        if kind == "TREND":
+            c_win = [min(r_u["bars"]), max(r_u["bars"])]
+            window_trim["c"] = {"before": list(c_win), "bound_e1": e1, "applied": False}
+            if c_win[0] < e1:
+                window_trim["c"].update({"applied": True, "after": [e1, c_win[1]],
+                                         "clipped_bars": e1 - c_win[0],
+                                         "degenerate": bool(c_win[1] - e1 + 1 <= 1)})
+                c_win = [e1, c_win[1]]
+            else:
+                window_trim["c"]["after"] = list(c_win)
+        b_u_m = dict(b_u, bars=list(b_win))
+        r_u_m = dict(r_u, bars=list(c_win) if c_win is not None else list(r_u["bars"]))
         # 比较方向：TREND 比 c/b（c=离开段、b=进入段）；PAN 比 b/a
-        cur_u, ref_u = (r_u, b_u) if kind == "TREND" else (b_u, r_u)
+        cur_u, ref_u = (r_u_m, b_u_m) if kind == "TREND" else (b_u_m, r_u_m)
         mlv = macd_for_level(t.level, bars, macd_cache)
         cm, rm = _metrics(cur_u, mlv, bars), _metrics(ref_u, mlv, bars)
         score = scorer.score(cm, rm)
@@ -480,7 +522,8 @@ def build_divergences(
                             "area_b": fg["area_b"], "area_c": fg["area_c"],
                             "len_ratio": fg["len_ratio"],
                             "cross_b": fg["cross_b"], "cross_c": fg["cross_c"],
-                            "macd_params": fg["params"]})
+                            "macd_params": fg["params"],
+                            "window_trim": window_trim})
             continue
 
 
@@ -503,6 +546,8 @@ def build_divergences(
             "pivot_ids": [p.idx for p in ms],
             "b": b_u["idx"], "b_unit": b_u["type"],
             "b_seg": b_seg, "b_span": span_cur, "b_source": b_src,
+            "b_window": list(b_win), "c_window": (list(c_win) if c_win else None),
+            "window_trim": window_trim,
             "b_dir": segments[b_seg].direction,
             "b_core_pos": (b_core_pos(A, b_seg, cfg) if kind == "TREND" else None),
             "b_gap": (b_pick["gap"] if kind == "TREND" else None),
@@ -530,6 +575,7 @@ def build_divergences(
             "cur_metrics": {k: round(v, 4) for k, v in cm.items()},
             "ref_metrics": {k: round(v, 4) for k, v in rm.items()},
             "b_bars": list(b_u["bars"]),
+            "b_bars_used": list(b_win),
             "position_bar": int(b_u["bars"][1]),
             "verdict_bar": int(max(b_u["bars"][1], r_u["bars"][1])),
             "config_hash": cfg.hash,
@@ -539,6 +585,7 @@ def build_divergences(
                         "c_span": span_ref, "c_source": c_src,
                         "c_owned_by": getattr(segments[ref_seg], "owned_by", None),
                         "c_bars": list(r_u["bars"]),
+                        "c_bars_used": (list(c_win) if c_win else list(r_u["bars"])),
                         "anchor_span": span_ref,
                         "rule": "a+A+b+B+c，c 弱于 b（A6：b/c 各取所属中枢离开段）"})
         else:

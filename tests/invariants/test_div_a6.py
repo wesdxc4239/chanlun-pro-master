@@ -157,6 +157,56 @@ def test_force_gate_removes_trend_on_any_fail(real_snap):
     assert all(d["pivots"] != [4, 5] for d in real_snap.divergences)
 
 
+def test_a4b1_window_trim_p4p5(real_snap):
+    """A4b-①：c 窗口裁到 B.e1，b 窗口不得伸入 B；P4→P5 前后五项值。
+
+    裁定：c=3966..4531 时 r_area 0.143（原 0.244），r_dif/r_dea 不变 1.151/1.229，结论仍拒。
+    """
+    rep = real_snap.divergence_report
+    rec = [r for r in rep["rejects"]
+           if r["reason"] == "force_fail_gate" and r["c_anchor"]["level"] == "L4"
+           and r["c_anchor"]["b"] == 8][0]
+    trim = rec["window_trim"]
+    assert trim["c"]["applied"] is True
+    assert trim["c"]["before"] == [3631, 4531]
+    assert trim["c"]["after"] == [3966, 4531]
+    assert trim["c"]["bound_e1"] == 3966
+    assert trim["c"]["clipped_bars"] == 335
+    # b 段终点 == B.s1（3343），不构成「伸入 B」，窗口保持原样
+    assert trim["b"]["applied"] is False
+    assert trim["b"]["before"] == trim["b"]["after"] == [3240, 3631]
+    assert trim["b"]["bound_s1"] == 3343
+    assert rec["ratios"]["r_area"] == pytest.approx(0.1435, abs=5e-4)
+    assert rec["ratios"]["r_dif"] == pytest.approx(1.1506, abs=5e-4)
+    assert rec["ratios"]["r_dea"] == pytest.approx(1.2292, abs=5e-4)
+    assert rec["ratios"]["r_amp"] == pytest.approx(0.9646, abs=5e-4)
+    assert set(rec["force_fail_gate"]) == {"r_dif", "r_dea"}
+    # 唯一被接受的 L3 TREND 不受裁断影响（c 起点 == B.e1 → 不裁）
+    led = real_snap.divergences[0]
+    assert led["window_trim"]["c"]["applied"] is False
+    assert led["window_trim"]["c"]["before"] == led["window_trim"]["c"]["after"]
+    assert led["force"]["ratios"]["r_area"] == pytest.approx(0.9912, abs=5e-4)
+    # 全样本只有 1 条 c 截断 + 1 条退化（c 被 B 全覆盖）
+    allrecs = list(real_snap.divergences) + [r for r in rep["rejects"]
+                                             if r.get("window_trim")]
+    applied = [r for r in allrecs if r["window_trim"]["c"]
+               and r["window_trim"]["c"]["applied"]]
+    assert len(applied) == 2
+    assert sum(1 for r in applied if r["window_trim"]["c"].get("degenerate")) == 1
+
+
+def test_a4b1_trim_is_noop_without_overlap():
+    """反例：c 起点不早于 B.e1 时不裁；b 段终点不越过 B.s1 时不裁（窗口原样返回）。"""
+    from chanstruct.divergence_a6 import pivot_bounds
+
+    segs = _segs(["down", "up", "down", "up", "down"])
+    # 首段起点 bar=0、末段终点 bar=9
+    pivot = NS(seg_start=0, seg_end=4, leave_seg=None, enter_seg=4)
+    assert pivot_bounds(pivot, segs) == (0, 9)
+    pivot2 = NS(seg_start=1, seg_end=3, leave_seg=3, enter_seg=3)
+    assert pivot_bounds(pivot2, segs) == (2, 7)
+
+
 def test_pan_never_emits_signal():
     """PAN 即使五门全过也不产生一类点：role=diagnostic、emits_signal=False。"""
     for d in _PAN_SAMPLE():

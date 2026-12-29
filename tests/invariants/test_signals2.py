@@ -91,8 +91,10 @@ def test_confirmed_at_is_source_seg_c1(snap):
     assert s["confirmed_at"] == seg["confirmed_at"] == s["source"]["confirmed_at"]
     assert s["confirmed_at"] != s["bar"] + 1
     assert s["position_bar"] == s["born_at"] == 8886
-    assert s["born_at"] <= s["confirmed_at"] <= s["verdict_bar"]
-    assert s["verdict_bar"] == s["invalidated_at"] == 8931
+    assert s["struct_verdict_bar"] == 8886          # 结构成立 bar = c.e
+    assert s["terminal_bar"] == 8931                # 状态机终态 bar
+    assert s["born_at"] <= s["confirmed_at"] <= s["terminal_bar"]
+    assert s["terminal_bar"] == s["invalidated_at"] == 8931
 
 
 # ---------------------------------------------------------------- 4. 游标
@@ -214,7 +216,8 @@ def test_second_class_requires_live_parent(snap, bars):
             NS(open=100.2, high=100.7, low=100.4, close=100.6)]
     parent = {"kind": "buy1", "class": 1, "level": "L3", "direction": "up",
               "price": 100.0, "bar": 0, "position_bar": 0, "born_at": 0,
-              "verdict_bar": 5, "confirmed_at": 0, "state": "CONFIRMED",
+              "struct_verdict_bar": 0, "terminal_bar": 5,
+              "confirmed_at": 0, "state": "CONFIRMED",
               "source": {"confirmed_at": 0}}
     s2 = second_class(parent, lump)
     assert s2 is not None and s2["class"] == 2
@@ -223,8 +226,27 @@ def test_second_class_requires_live_parent(snap, bars):
     assert "need" not in s2["gap"]
 
 
-# ---------------------------------------------------------------- 9. 页面 JS 对拍
-def test_page_js_matches_python(snap):
+# ---------------------------------------------------------------- 9. G19 两条断言
+def test_g19_split_two_assertions(snap):
+    """G19 拆分：a) position==born==struct_verdict_bar；b) confirmed==源段c1 且 <=terminal_bar。"""
+    from chanstruct.signals2 import assert_four_fields
+
+    out = assert_four_fields(snap.signals)
+    assert out == {"g19a": [], "g19b": []}
+    s = _first(snap)
+    assert s["struct_verdict_bar"] == 8886 and s["terminal_bar"] == 8931
+    # 反例 a：struct_verdict_bar 与 born_at 不一致
+    with pytest.raises(ValueError):
+        assert_four_fields([dict(s, struct_verdict_bar=s["born_at"] + 1)])
+    # 反例 b：terminal_bar 早于 confirmed_at
+    with pytest.raises(ValueError):
+        assert_four_fields([dict(s, terminal_bar=s["confirmed_at"] - 1)])
+    # 反例 b：confirmed_at 与源段 c1 不一致
+    with pytest.raises(ValueError):
+        assert_four_fields([dict(s, confirmed_at=s["confirmed_at"] + 1)])
+
+
+# ---------------------------------------------------------------- 10. 页面 JS 对拍def test_page_js_matches_python(snap):
     """页面 `sigStateAt`（独立 JS 实现）与 Python 逐游标对拍，防止前端短路。"""
     if shutil.which("node") is None:
         pytest.skip("node 不可用")

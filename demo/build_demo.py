@@ -190,7 +190,8 @@ def main() -> None:
         third_state[pid] = {"state": x["state"], "bar": x["bar"], "price": x["price"],
                             "kind": x["kind"], "confirmed_at": x["confirmed_at"],
                             "invalidated_at": x["invalidated_at"],
-                            "verdict_bar": x["verdict_bar"],
+                            "struct_verdict_bar": x["struct_verdict_bar"],
+                            "terminal_bar": x["terminal_bar"],
                             "anchor_level": x["source"].get("anchor_level"),
                             "gap": x["source"].get("gap"),
                             "marginal": x["source"].get("marginal"),
@@ -257,11 +258,14 @@ def main() -> None:
                           "enter_dir", "b_owned_by", "score", "threshold", "state",
                           "new_extreme", "force", "macd_params", "cur_metrics",
                           "ref_metrics", "b_bars", "c_bars", "c", "c_source",
-                          "position_bar", "verdict_bar", "rule")})
+                          "position_bar", "verdict_bar", "rule",
+                          "b_window", "c_window", "window_trim")})
 
     sig_rows = [{"kind": x["kind"], "cls": x["class"], "lv": x["level"],
                  "dir": x["direction"], "price": round(float(x["price"]), 2),
-                 "bar": x["bar"], "position_bar": x["position_bar"], "verdict_bar": x["verdict_bar"],
+                 "bar": x["bar"], "position_bar": x["position_bar"],
+                 "struct_verdict_bar": x["struct_verdict_bar"],
+                 "terminal_bar": x["terminal_bar"],
                  "born_at": x["born_at"], "confirmed_at": x.get("confirmed_at"),
                  "invalidated_at": x.get("invalidated_at"), "expired_at": x.get("expired_at"),
                  "state": x["state"], "emit": bool(x.get("emits_signal")),
@@ -377,7 +381,7 @@ def main() -> None:
     snapshots = {str(c): state_at(c, layers_map, pivot_list, sig_rows) for c in cursor_list}
 
     manifest = {
-        "schema_version": "pr4-2",
+        "schema_version": "pr4-3",
         "engine_commit": git_commit(),
         "engine_branch": "fix/struct-audit-20261226",
         "config_hash": cfg.hash,
