@@ -278,10 +278,31 @@ check("CHK-044", not dup, "背驰点与三类点不得锚定同一回抽段",
 # engine's own signal layer
 sig_kinds = collections.Counter(s['kind'] for s in snap.signals)
 tp_n = len(piv_tp)
-check("CHK-045", sig_kinds.get("buy3", 0) + sig_kinds.get("sell3", 0) == tp_n,
-      "每个三类点恰出 1 条信号（buy3+sell3 == 三类点数）",
-      f"buy3+sell3={sig_kinds.get('buy3',0)+sig_kinds.get('sell3',0)} of {tp_n} third points; signals={dict(sig_kinds)}",
-      "REBASELINE PR2-SIG-20261229：signals[] 改由 signals2 按新账本重建（每三类点 1 条），旧 51 条流式信号归档 deprecated")
+sig_rep = snap.signals_report
+sfun = sig_rep["funnel"]
+kept = sig_kinds.get("buy3", 0) + sig_kinds.get("sell3", 0)
+check("CHK-045", kept == sfun["third_kept"] and kept + sfun["third_dropped"] == tp_n,
+      "三类点：保留数 = buy3+sell3，保留+剔除 = 三类点总数（S1-R2：L4 回抽重入剔除）",
+      f"buy3+sell3={kept} kept={sfun['third_kept']} dropped={sfun['third_dropped']} of {tp_n}; "
+      f"signals={dict(sig_kinds)}",
+      "REBASELINE PR2-S1R2-20261229：L4 三类点改按 rung 端点重算，回抽重入中枢的 5 条进 "
+      "signal_rejects(pullback_reentered)，不再一枢一条机械外推")
+check("CHK-080", sfun["g19"] == 0,
+      "G19 四字段：position_bar==born_at、confirmed_at==源段 c1、born<=confirmed<=verdict",
+      f"g19={sfun['g19']}",
+      "REBASELINE PR2-S1R2：违反即抛 ValueError；funnel.g19 记录违例条数")
+check("CHK-081", sfun["g20"] == 0 and sfun["duplicate_third"] == 0
+      and sfun["anchor_not_level_end"] == 0,
+      "G20 一枢一点 + 锚点级别端点（L3 线段 / L4 rung）",
+      f"g20={sfun['g20']} dup={sfun['duplicate_third']} anchor_not_level_end={sfun['anchor_not_level_end']} "
+      f"third={kept} pivots_with_seal={sfun['pivots_with_seal']}",
+      "REBASELINE PR2-S1R2：去重键改 pivot_id；L4 三类点混用线段端点即 anchor_not_level_end")
+check("CHK-082", sfun["g21"] == 0 and sfun["buy_born_on_up_trend"] == 0
+      and sfun["sell_born_on_down_trend"] == 0,
+      "G21 方向：上行趋势顶背驰只出 S1、下行底背驰只出 B1",
+      f"g21={sfun['g21']} buy_on_up={sfun['buy_born_on_up_trend']} "
+      f"sell_on_down={sfun['sell_born_on_down_trend']}",
+      "REBASELINE PR2-S1R2：禁止反号；funnel 计数必须为 0")
 engine_trend_div = [d for d in snap.divergences if d["kind"] == "TREND"]
 leave_hit = sum(1 for d in engine_trend_div
                 if d.get("c_source") in ("depart_seg", "last_absorbed"))

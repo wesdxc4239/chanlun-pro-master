@@ -4,7 +4,7 @@
 - 结构：笔 / 线段 / 走势段 / 中枢（L3+L4）
 - 走势类型：趋势 10 + 盘整 9（R-TREND/R-TURN）
 - 背驰：A3+A4a+A6 新账本（1 条 TREND，含五门与 macd_params）
-- 信号：一类 1（INVALIDATED）+ 三类 24（状态按 stateAt）
+- 信号：一类 1（S1 顶背驰→一卖，INVALIDATED @8931）+ 二类 0 + 三类 19（17 L3 + 2 L4）
 
 回放语义：`stateAt(cursor)` 只返回 cursor 时点已存在的对象及其当时状态，
 依据 born_at / confirmed_at / invalidated_at / expired_at；未完成段显示
@@ -181,24 +181,34 @@ def main() -> None:
                    "cc": r.get("center_count"), "bd": r.get("boundary"),
                    "sub": r.get("sub_of_center")} for r in rungs]
 
-    # ---------------- 中枢（含三类点状态） ----------------
+    # ---------------- 中枢（含三类点状态；被剔除的三类点标 REJECTED） ----------------
     third_state: Dict[int, Dict[str, Any]] = {}
     for x in signals:
         if x["class"] != 3:
             continue
-        pid = x["source"]["pivot"]
+        pid = x["source"]["pivot_id"]
         third_state[pid] = {"state": x["state"], "bar": x["bar"], "price": x["price"],
                             "kind": x["kind"], "confirmed_at": x["confirmed_at"],
                             "invalidated_at": x["invalidated_at"],
-                            "seal_seg_owner": x.get("seal_seg_owner")}
+                            "verdict_bar": x["verdict_bar"],
+                            "anchor_level": x["source"].get("anchor_level"),
+                            "gap": x["source"].get("gap"),
+                            "marginal": x["source"].get("marginal"),
+                            "pullback_rung": x["source"].get("pullback_rung"),
+                            "seal_owner": x.get("seal_seg_owner")}
+    reject_state: Dict[int, Dict[str, Any]] = {}
+    for r in snap["signals_report"]["third_point_rejects"]:
+        reject_state[int(r["pivot"])] = r
 
     pivot_list: List[Dict[str, Any]] = []
     for p in pivots_raw:
         a, b = int(p["seg_start"]), min(int(p["seg_end"]), len(segs) - 1)
         tp = p["evidence"].get("third_point") or {}
-        st = third_state.get(p["idx"] + 1)   # 信号侧 source.pivot 是 1-based 展示 id
+        pid = p["idx"] + 1                    # 信号侧 source.pivot 是 1-based 展示 id
+        st = third_state.get(pid)
+        rj = reject_state.get(pid)
         pivot_list.append({
-            "i": p["idx"] + 1, "lv": p["level"], "up": bool(p.get("level_up")),
+            "i": pid, "lv": p["level"], "up": bool(p.get("level_up")),
             "dir": p["direction"],
             "zg": round(p["zg"], 2), "zd": round(p["zd"], 2),
             "gg": round(p["gg"], 2), "dd": round(p["dd"], 2),
@@ -211,10 +221,18 @@ def main() -> None:
             "sub": p.get("sub_of_center"),
             "state": p.get("state"),
             "enter": p.get("enter_seg"), "leave": p.get("leave_seg"),
-            "third": ({"kind": tp.get("kind"), "price": round(float(tp["price"]), 2),
+            "third": ({"kind": tp.get("kind"),
+                       "price": round(float(tp["price"]), 2),
                        "src": tp.get("src"), "seg": tp.get("seg"),
+                       "rejected": rj is not None,
+                       "reason": (rj or {}).get("reason"),
+                       "anchor": (st or {}).get("price", round(float(tp["price"]), 2)),
+                       "bar": (st or {}).get("bar", tp.get("src")),
+                       "anchor_level": (st or {}).get("anchor_level"),
+                       "gap": (st or {}).get("gap"),
+                       "marginal": (st or {}).get("marginal"),
+                       "pullback_rung": (st or {}).get("pullback_rung"),
                        "state": (st or {}).get("state"),
-                       "bar": (st or {}).get("bar"),
                        "confirmed_at": (st or {}).get("confirmed_at"),
                        "invalidated_at": (st or {}).get("invalidated_at")}
                       if tp else None),
@@ -247,8 +265,13 @@ def main() -> None:
                  "born_at": x["born_at"], "confirmed_at": x.get("confirmed_at"),
                  "invalidated_at": x.get("invalidated_at"), "expired_at": x.get("expired_at"),
                  "state": x["state"], "emit": bool(x.get("emits_signal")),
+                 "macd_params": x.get("macd_params"),
+                 "diagnostic_only": x.get("diagnostic_only"),
+                 "gap": x.get("gap"),
                  "src": x.get("source"), "seal_owner": x.get("seal_seg_owner")}
                 for x in signals]
+    signal_rejects = list(snap["signals_report"]["third_point_rejects"])
+    funnel = snap["signals_report"]["funnel"]
 
     # ---------------- 逐段明细（全量 204） ----------------
     seg_rows = [{
@@ -313,10 +336,16 @@ def main() -> None:
         "pivots_L3": sum(1 for p in pivot_list if p["lv"] == "L3"),
         "pivots_L4": sum(1 for p in pivot_list if p["lv"] == "L4"),
         "third": sum(1 for p in pivot_list if p["third"]),
-        "third_centers": len({x["source"]["pivot"] for x in signals if x["class"] == 3}),
-        "third_capacity_violations": snap["signals_report"]["funnel"]["third_capacity_violations"],
-        "third_confirmed": sum(1 for p in pivot_list if p["third"] and p["third"]["state"] == "CONFIRMED"),
-        "third_invalidated": sum(1 for p in pivot_list if p["third"] and p["third"]["state"] == "INVALIDATED"),
+        "third_kept": sum(1 for p in pivot_list if p["third"] and not p["third"]["rejected"]),
+        "third_rejected": sum(1 for p in pivot_list if p["third"] and p["third"]["rejected"]),
+        "third_l3": sum(1 for x in sig_rows if x["cls"] == 3 and x["lv"] == "L3"),
+        "third_l4": sum(1 for x in sig_rows if x["cls"] == 3 and x["lv"] == "L4"),
+        "third_centers": len({x["source"]["pivot_id"] for x in signals if x["class"] == 3}),
+        "third_capacity_violations": snap["signals_report"]["funnel"]["g20"],
+        "third_confirmed": sum(1 for p in pivot_list if p["third"]
+                               and not p["third"]["rejected"] and p["third"]["state"] == "CONFIRMED"),
+        "third_invalidated": sum(1 for p in pivot_list if p["third"]
+                                 and not p["third"]["rejected"] and p["third"]["state"] == "INVALIDATED"),
         "trends": len(trend_rows),
         "trend": sum(1 for t in trend_rows if t["kind"] == "trend"),
         "consolidation": sum(1 for t in trend_rows if t["kind"] == "consolidation"),
@@ -328,6 +357,7 @@ def main() -> None:
         "c3": sum(1 for x in sig_rows if x["cls"] == 3),
         "sig_confirmed": sum(1 for x in sig_rows if x["state"] == "CONFIRMED"),
         "sig_invalidated": sum(1 for x in sig_rows if x["state"] == "INVALIDATED"),
+        "c1_kinds": ",".join(sorted({x["kind"] for x in sig_rows if x["cls"] == 1})),
         "window_segs": len(win_rows), "seg_rows": len(seg_rows),
         "g4": len(snap["cross_rung_violations"]),
         "g6": len(snap["same_level_overlap_violations"]),
@@ -335,13 +365,19 @@ def main() -> None:
         "g8": len(snap["ref_owned_violations"]),
         "g9": len(snap["trend_chain_violations"]),
         "signature_groups": len(snap["signature_groups"]),
+        "g19": funnel["g19"], "g20": funnel["g20"], "g21": funnel["g21"],
+        "duplicate_third": funnel["duplicate_third"],
+        "anchor_not_level_end": funnel["anchor_not_level_end"],
+        "buy_born_on_up_trend": funnel["buy_born_on_up_trend"],
+        "sell_born_on_down_trend": funnel["sell_born_on_down_trend"],
+        "pivots_with_seal": funnel["pivots_with_seal"],
     }
     cursor_list = [14320, 15930, 3500]
     layers_map = {"bi": bi_layer, "seg": seg_layer, "rung": rung_layer}
     snapshots = {str(c): state_at(c, layers_map, pivot_list, sig_rows) for c in cursor_list}
 
     manifest = {
-        "schema_version": "pr4-1",
+        "schema_version": "pr4-2",
         "engine_commit": git_commit(),
         "engine_branch": "fix/struct-audit-20261226",
         "config_hash": cfg.hash,
@@ -358,7 +394,8 @@ def main() -> None:
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "emits_signal": False,
         "rulings": ["A1 1.4", "A3", "A4a", "A6-R2", "A6-R3", "R-CORE", "R-COVER",
-                    "R-EXT", "R-REF", "R-TREND", "R-TURN", "G4–G12"],
+                    "R-EXT", "R-REF", "R-TREND", "R-TURN", "G4–G12",
+                    "G19 四字段", "G20 一枢一点+级别端点", "G21 方向"],
     }
 
     payload = {
@@ -374,6 +411,8 @@ def main() -> None:
         "trends": trend_rows,
         "divergences": div_rows,
         "signals": sig_rows,
+        "signal_rejects": signal_rejects,
+        "funnel": funnel,
         "segments": seg_rows,
         "window": [i0, i1], "window_label": [args.start, args.end],
         "snapshots": snapshots, "cursor_list": cursor_list,

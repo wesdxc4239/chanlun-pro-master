@@ -1,13 +1,20 @@
-"""PR2 信号层重建（2026-12-29）：按新背驰账本 + 三类点重建 signals[]。
+"""PR2 信号层重建（S1-R2，2026-12-29）：按新背驰账本 + 三类点重建 signals[]。
 
-规则：
-- 一类点：只由 `kind=TREND` 且 `state=CONFIRMED` 的背驰产生，level 继承背驰 level；
-- 二类点：继承一类点 level/方向，锚点为第一次回抽不破一类点的位置，
-  `gap >= max(tick, k*ATR)`；无一类点则无二类点；
-- 三类点：按新账本中枢的 `third_point` 重新校验（range 口径、`seal_seg_owner`
-  允许 owned 引用），逐条给保留/剔除原因；
-- 状态机 `CANDIDATE → CONFIRMED → INVALIDATED / EXPIRED`，
-  每条记录 `bar / price / born_at / confirmed_at / invalidated_at / expired_at`；
+规则（S1-R2 裁定）：
+- 一类点：只由 `kind=TREND` 且 `state=CONFIRMED` 的背驰产生；
+  **上行趋势顶背驰 → S1（一卖）**、**下行趋势底背驰 → B1（一买）**，禁止反号（G21）；
+  锚点 = c 段的 `e/ep` 端点（不是 `s/sp`），`anchor_price` 严格等于该端点价；
+  `confirmed_at` = 源段 c 段的 `c1`（不是 `e+1`）；
+  失效 = 严格越过锚点价（顶背驰看 `high > anchor`），不再用「跌破 b 端」那套买点失效。
+- 二类点：继承一类点 level/方向；**删除 ATR 门**，gap 仅作 `diagnostic_only`；
+  父一类点已失效（INVALIDATED）时不出二类点。
+- 三类点：按新账本中枢的 `third_point` 重算，端点按级别取：
+  **L3 = 线段端点、L4 = rung 端点**（G20），混用记 `anchor_not_level_end`；
+  L4 回抽 rung 重新进入中枢区间 → `pullback_reentered`，剔除；
+  去重键 = `pivot_id`（每中枢 ≤1 条），重复进 `duplicate_third`。
+- 四字段（G19）：`position_bar == born_at`、`confirmed_at == 源段 c1`、
+  `born_at <= confirmed_at <= verdict_bar`；游标语义
+  `< born 不可见 / [born, confirmed) CANDIDATE / [confirmed, verdict) CONFIRMED / >= verdict 终态`。
 - `emits_signal=False`（A4b/A5 未签）：只做账本与状态，不产生交易指令。
 
 旧 51 条流式信号（`signals.py` 产出）整表归档 `deprecated`，不混入本账本。
@@ -17,135 +24,114 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Sequence
 
 from .config import ChanConfig
-from .types import Bar, Pivot, Segment
+from .types import Bar, Pivot, Rung, Segment
 
-ATR_N = 14
-GAP_K = 1.0
 TICK = 0.01
-HORIZON = 480                     # 二/三类点状态机的最大观察窗口（bar）
-LEVEL_MACD = {"L3": (12, 26, 9), "L4": (300, 650, 225)}
+HORIZON = 480                     # 失效观察窗口（bar）：从 confirmed_at 起算
+MARGINAL_GAP_RATIO = 0.001        # 回抽离中枢边缘 < 0.1% 只标 marginal，不剔除
 
 
 # ---------------------------------------------------------------- 基础工具
-def atr(bars: Sequence[Bar], i: int, n: int = ATR_N) -> float:
-    lo = max(1, i - n + 1)
-    if i < 1:
-        return 0.0
-    acc = 0.0
-    cnt = 0
-    for j in range(lo, i + 1):
-        pc = bars[j - 1].close
-        acc += max(bars[j].high - bars[j].low, abs(bars[j].high - pc), abs(bars[j].low - pc))
-        cnt += 1
-    return acc / max(1, cnt)
+def _resolve(bars: Sequence[Bar], born: int, confirmed_at: int,
+             bullish: bool, invalid_line: float) -> Dict[str, Any]:
+    """四字段状态机：确认点由源结构给定，失效只在其后扫描。
 
-
-def _extreme(bars: Sequence[Bar], i0: int, i1: int, want_high: bool):
-    lo, hi = min(i0, i1), max(i0, i1)
-    hi = min(hi, len(bars) - 1)
-    best = None
-    for j in range(lo, hi + 1):
-        v = bars[j].high if want_high else bars[j].low
-        if best is None or (v > best[0] if want_high else v < best[0]):
-            best = (v, j)
-    return best
-
-
-def _state(bars: Sequence[Bar], bar: int, up: bool,
-           confirm_line: Optional[float], invalid_line: Optional[float]) -> Dict[str, Any]:
-    """状态机：越 `confirm_line` 确认、破 `invalid_line` 失效（确认后仍可失效）。
-
-    返回 {state, confirmed_at, invalidated_at, expired_at}；
-    state ∈ {CONFIRMED, INVALIDATED, CANDIDATE, EXPIRED}。
+    - `confirmed_at` 来自源段/源 rung 的 `c1`，不在此处推断；
+    - 失效：买点 `low < invalid_line`，卖点 `high > invalid_line`（严格越界）；
+    - `verdict_bar` 为终态判定 bar（失效那根；未失效则观察窗末根）。
     """
+    if confirmed_at < born:
+        raise ValueError(f"confirmed_at({confirmed_at}) < born_at({born})")
     last = len(bars) - 1
-    stop = min(last, bar + HORIZON)
-    confirmed_at = invalidated_at = None
-    for j in range(bar + 1, stop + 1):
+    stop = min(last, confirmed_at + HORIZON)
+    for j in range(confirmed_at + 1, stop + 1):
         b = bars[j]
-        if confirm_line is not None and confirmed_at is None:
-            if (b.close > confirm_line) if up else (b.close < confirm_line):
-                confirmed_at = j
-        if invalid_line is not None and invalidated_at is None:
-            if (b.low < invalid_line) if up else (b.high > invalid_line):
-                invalidated_at = j
-    if invalidated_at is not None:
-        state = "INVALIDATED"
-    elif confirmed_at is not None:
-        state = "CONFIRMED"
-    elif stop >= last:
-        state = "EXPIRED"
-    else:
-        state = "CANDIDATE"
-    return {"state": state, "confirmed_at": confirmed_at,
-            "invalidated_at": invalidated_at,
-            "expired_at": stop if state == "EXPIRED" else None}
+        if (b.low < invalid_line) if bullish else (b.high > invalid_line):
+            return {"state": "INVALIDATED", "invalidated_at": j,
+                    "expired_at": None, "verdict_bar": j}
+    return {"state": "CONFIRMED", "invalidated_at": None,
+            "expired_at": None, "verdict_bar": stop}
+
+
+def _finalize(rec: Dict[str, Any], bars: Sequence[Bar], born: int,
+              confirmed_at: int, bullish: bool, invalid_line: float) -> Dict[str, Any]:
+    st = _resolve(bars, born, confirmed_at, bullish, invalid_line)
+    rec.update({"position_bar": born, "born_at": born, "confirmed_at": confirmed_at,
+                "invalidated_at": st["invalidated_at"], "expired_at": st["expired_at"],
+                "verdict_bar": st["verdict_bar"], "state": st["state"]})
+    return rec
 
 
 # ---------------------------------------------------------------- 一类点
 def first_class(div: Dict[str, Any], segs: Sequence[Segment],
                 bars: Sequence[Bar]) -> Optional[Dict[str, Any]]:
+    """TREND 背驰 → 一类点：顶背驰出 S1、底背驰出 B1；锚点取 c 段 e/ep。"""
     if div.get("kind") != "TREND" or div.get("state") != "CONFIRMED":
         return None
-    up = div["direction"] == "up"                       # 底背驰 → 买点
-    i0, i1 = div["c_bars"] if div.get("c_bars") else div["b_bars"]
-    ext = _extreme(bars, i0, i1, want_high=not up)
-    if ext is None:
+    trend_up = div["direction"] == "up"
+    bullish = not trend_up                      # 顶背驰 → 卖点；底背驰 → 买点（G21）
+    seg_idx = div.get("c_seg")
+    if seg_idx is None or not (0 <= seg_idx < len(segs)):
         return None
-    price, pos = ext
-    verdict = int(div.get("verdict_bar", pos))
-    born = max(verdict, pos)          # 背驰成立前"一类点"不可观测；born_at 不得早于 position
-    need = max(TICK, GAP_K * atr(bars, pos))
-    st = _state(bars, born, up, price + need if up else price - need, price)
-    return {
-        "kind": "buy1" if up else "sell1",
+    seg = segs[seg_idx]
+    if (seg.direction == "up") != trend_up:
+        return None                             # c 段方向必须与趋势同向
+    end = seg.end                               # c 段 e/ep 端点（不是 s/sp）
+    confirmed = seg.confirmed_at
+    if confirmed is None:
+        return None
+    rec = {
+        "kind": "buy1" if bullish else "sell1",
         "class": 1,
         "level": div["level"],
-        "direction": "up" if up else "down",
-        "price": round(price, 2),
-        "bar": pos,
-        "position_bar": pos,
-        "verdict_bar": verdict,
-        "born_at": born,
-        "confirmed_at": st["confirmed_at"],
-        "invalidated_at": st["invalidated_at"],
-        "expired_at": st["expired_at"],
-        "state": st["state"],
-        "trigger": {"need": round(need, 4), "atr": round(atr(bars, pos), 4)},
+        "direction": "up" if bullish else "down",
+        "price": round(float(end.price), 2),
+        "bar": int(end.extreme_src),
         "emits_signal": False,
-        "source": {"divergence": {"level": div["level"], "b": div["b"],
-                                  "c": div.get("c"), "chain": div["chain"],
-                                  "score": div.get("score")}},
+        "macd_params": list(div.get("macd_params") or []),
+        "source": {
+            "divergence": {"level": div["level"], "b": div["b"], "c": div.get("c"),
+                           "chain": div["chain"], "score": div.get("score"),
+                           "trend_direction": div["direction"]},
+            "seg": seg_idx,
+            "anchor_endpoint": "e",
+            "confirmed_at": int(confirmed),
+        },
     }
+    return _finalize(rec, bars, int(end.extreme_src), int(confirmed), bullish, float(end.price))
 
 
 # ---------------------------------------------------------------- 二类点
 def second_class(sig1: Dict[str, Any], bars: Sequence[Bar]) -> Optional[Dict[str, Any]]:
-    """第一次回抽不破一类点的位置；gap >= max(tick, k*ATR)。"""
-    up = sig1["direction"] == "up"
+    """一类点后的第一次回抽不破一类点。
+
+    - 父一类点已失效 → 不出二类点（`parent_invalidated`）；
+    - **不再用 ATR 门槛**：`gap` 只作 `diagnostic_only` 记录，不参与取舍。
+    """
+    if sig1.get("state") == "INVALIDATED":
+        return None                              # 父 S1/B1 已失效：二类点不成立
+    bullish = sig1["direction"] == "up"
     bar = sig1["bar"]
     last = len(bars) - 1
     stop = min(last - 1, bar + HORIZON)
-    # 1) 一类点后的第一段推进：找局部高（买点）
     j = bar + 1
-    hi_bar = None
+    swing = None
     while j <= stop:
-        if up:
+        if bullish:
             if bars[j].high >= bars[j - 1].high and bars[j].high >= bars[j + 1].high:
-                hi_bar = j
+                swing = j
                 break
         else:
             if bars[j].low <= bars[j - 1].low and bars[j].low <= bars[j + 1].low:
-                hi_bar = j
+                swing = j
                 break
         j += 1
-    if hi_bar is None:
+    if swing is None:
         return None
-    # 2) 回抽段终点（买点看低点，卖点看高点），不破一类点
-    k = hi_bar + 1
+    k = swing + 1
     ref_bar = None
     while k <= stop:
-        if up:
+        if bullish:
             if bars[k].low <= bars[k - 1].low and bars[k].low <= bars[k + 1].low:
                 if bars[k].low > sig1["price"]:
                     ref_bar = k
@@ -155,154 +141,268 @@ def second_class(sig1: Dict[str, Any], bars: Sequence[Bar]) -> Optional[Dict[str
                 if bars[k].high < sig1["price"]:
                     ref_bar = k
                     break
-        if (bars[k].low < sig1["price"]) if up else (bars[k].high > sig1["price"]):
-            return None                              # 破了一类点：无二类点
+        if (bars[k].low < sig1["price"]) if bullish else (bars[k].high > sig1["price"]):
+            return None                          # 破了一类点：无二类点
         k += 1
     if ref_bar is None:
         return None
-    price = bars[ref_bar].low if up else bars[ref_bar].high
+    price = bars[ref_bar].low if bullish else bars[ref_bar].high
     gap = abs(price - sig1["price"])
-    need = max(TICK, GAP_K * atr(bars, ref_bar))
-    if gap < need:
-        return None
-    parent_conf = sig1.get("confirmed_at")
-    born = max(ref_bar, int(sig1["born_at"]),
-               int(parent_conf) if parent_conf is not None else 0)
-    st = _state(bars, born, up,
-                bars[hi_bar].high if up else bars[hi_bar].low, sig1["price"])
-    return {
-        "kind": "buy2" if up else "sell2",
+    rec = {
+        "kind": "buy2" if bullish else "sell2",
         "class": 2,
         "level": sig1["level"],
         "direction": sig1["direction"],
-        "price": round(price, 2),
+        "price": round(float(price), 2),
         "bar": ref_bar,
-        "position_bar": ref_bar,
-        "verdict_bar": int(sig1["verdict_bar"]),
-        "born_at": born,
-        "confirmed_at": st["confirmed_at"],
-        "invalidated_at": st["invalidated_at"],
-        "expired_at": st["expired_at"],
-        "state": st["state"],
         "emits_signal": False,
-        "gap": {"value": round(gap, 4), "need": round(need, 4),
-                "atr": round(atr(bars, ref_bar), 4), "k": GAP_K, "tick": TICK},
+        "diagnostic_only": True,
+        "gap": {"value": round(gap, 4), "tick": TICK,
+                "note": "ATR 门已删除，gap 仅诊断"},
         "source": {"first_class": {"bar": sig1["bar"], "price": sig1["price"]},
-                   "swing_high_bar": hi_bar},
+                   "swing_bar": swing,
+                   "confirmed_at": ref_bar},
     }
+    return _finalize(rec, bars, ref_bar, ref_bar, bullish, float(sig1["price"]))
 
 
 # ---------------------------------------------------------------- 三类点
+def _rung_of_seg(rungs: Sequence[Rung], seg_idx: int) -> Optional[Rung]:
+    for r in rungs:
+        if r.seg_start <= seg_idx <= r.seg_end:
+            return r
+    return None
+
+
+def _rung_anchor(rungs: Sequence[Rung], p: Pivot, bullish: bool) -> Dict[str, Any]:
+    """L4 三类点：端点必须落在 rung 上（G20）。
+
+    取法：从「包含中枢末段 seg_end 的 rung」起找第一条同离开方向的 rung D，
+    其终点越过中枢边界（买三 `> ZG`、卖三 `< ZD`）即离开段；
+    回抽 = D+1 条反向 rung，锚点取其终点端点。
+    """
+    edge = p.zg if bullish else p.zd
+    depart_dir = "up" if bullish else "down"
+    r0 = _rung_of_seg(rungs, int(p.seg_end))
+    if r0 is None:
+        return {"keep": False, "reason": "rung_missing"}
+    dep = None
+    for r in rungs:
+        if r.idx < r0.idx or r.direction != depart_dir:
+            continue
+        if (r.end.price > p.zg) if bullish else (r.end.price < p.zd):
+            dep = r
+            break
+    if dep is None:
+        return {"keep": False, "reason": "no_departure_rung"}
+    pull = next((r for r in rungs if r.idx == dep.idx + 1), None)
+    if pull is None:
+        return {"keep": False, "reason": "no_pullback_rung"}
+    if pull.direction != ("down" if bullish else "up"):
+        return {"keep": False, "reason": "pullback_dir_mismatch"}
+    end_price = float(pull.end.price)
+    reentered = (end_price <= edge) if bullish else (end_price >= edge)
+    gap = (end_price - edge) if bullish else (edge - end_price)
+    out = {
+        "keep": not reentered,
+        "reason": "pullback_reentered" if reentered else None,
+        "anchor": {"bar": int(pull.end.extreme_src), "price": end_price},
+        "anchor_level": "rung",
+        "anchor_is_level_end": True,
+        "depart_rung": dep.idx,
+        "pullback_rung": pull.idx,
+        "pullback_dir": pull.direction,
+        "pullback_confirmed_at": pull.confirmed_at,
+        "gap": gap,
+        "marginal": bool(not reentered and gap / max(edge, 1e-9) < MARGINAL_GAP_RATIO),
+    }
+    if pull.confirmed_at is None:
+        out.update({"keep": False, "reason": "pullback_rung_unconfirmed"})
+    return out
+
+
+def _seg_anchor(segs: Sequence[Segment], p: Pivot, tp: Dict[str, Any],
+                bullish: bool) -> Dict[str, Any]:
+    """L3 三类点：端点必须落在封口（回抽）线段的端点上（G20）。"""
+    seg_idx = tp.get("seg")
+    if seg_idx is None or not (0 <= seg_idx < len(segs)):
+        return {"keep": False, "reason": "seal_seg 缺失"}
+    seg = segs[seg_idx]
+    end = seg.end
+    want_dir = "down" if bullish else "up"        # 回抽段方向必须与离开方向相反
+    out = {
+        "keep": True,
+        "reason": None,
+        "anchor": {"bar": int(end.extreme_src), "price": float(end.price)},
+        "anchor_level": "seg",
+        "anchor_is_level_end": int(end.extreme_src) in
+                               (int(seg.start.extreme_src), int(seg.end.extreme_src)),
+        "seal_seg": seg_idx,
+        "seal_seg_dir": seg.direction,
+        "pullback_confirmed_at": seg.confirmed_at,
+        "gap": (float(end.price) - p.zg) if bullish else (p.zd - float(end.price)),
+    }
+    if seg.direction != want_dir:
+        out.update({"keep": False, "reason": "封口段方向未与离开方向相反"})
+    elif abs(float(end.price) - float(tp.get("price", 0.0))) > 1e-6:
+        out.update({"keep": False, "reason": "price 与封口段端点不符"})
+    elif abs(float(tp.get("edge", p.zg if bullish else p.zd)) -
+             float(p.zg if bullish else p.zd)) > 1e-6:
+        out.update({"keep": False, "reason": "edge 与中枢 ZG/ZD 不符"})
+    elif seg.confirmed_at is None:
+        out.update({"keep": False, "reason": "seal_seg_unconfirmed"})
+    out["marginal"] = bool(out["keep"] and out["gap"] / max(p.zg if bullish else p.zd, 1e-9)
+                           < MARGINAL_GAP_RATIO)
+    return out
+
+
 def third_class(pivots: Sequence[Pivot], segs: Sequence[Segment],
-                bars: Sequence[Bar]) -> Dict[str, Any]:
+                bars: Sequence[Bar], rungs: Sequence[Rung] = ()) -> Dict[str, Any]:
     rows: List[Dict[str, Any]] = []
     keep: List[Dict[str, Any]] = []
     for p in pivots:
         tp = (p.evidence or {}).get("third_point")
         if not tp:
             continue
-        seg_idx = tp.get("seg")
         kind = tp.get("kind")
-        up = kind == "buy3"
-        row = {"pivot": p.idx + 1, "level": p.level, "kind": kind,
-               "seg": seg_idx, "price": tp.get("price"),
-               "edge": tp.get("edge") if "edge" in tp else (p.zg if up else p.zd),
-               "keep": True, "reason": None}
-        if seg_idx is None or not (0 <= seg_idx < len(segs)):
-            row.update({"keep": False, "reason": "seal_seg 缺失"})
+        bullish = kind == "buy3"
+        edge = float(p.zg if bullish else p.zd)
+        row: Dict[str, Any] = {"pivot": p.idx + 1, "pivot_id": p.idx + 1,
+                               "level": p.level, "kind": kind,
+                               "seal_seg": tp.get("seg"), "tp_price": tp.get("price"),
+                               "edge": edge, "keep": True, "reason": None}
+        if p.level == "L3":
+            info = _seg_anchor(segs, p, tp, bullish)
+        else:
+            info = _rung_anchor(rungs, p, bullish)
+        row.update({k: v for k, v in info.items() if k not in ("keep", "reason")})
+        row.update({"keep": info["keep"], "reason": info["reason"]})
+        if not info["keep"]:
             rows.append(row)
             continue
-        seg = segs[seg_idx]
-        ext = _extreme(bars, seg.start.extreme_src, seg.end.extreme_src, want_high=not up)
-        row["range_extreme"] = round(ext[0], 2) if ext else None
-        if ext is None or abs(ext[0] - float(tp.get("price", 0))) > 1e-6:
-            row.update({"keep": False, "reason": "price 与封口段 range 极值不符"})
-        elif (seg.direction == "up") == up:
-            row.update({"keep": False, "reason": "封口段方向未与离开方向相反"})
-        elif not (tp.get("edge") is None or abs(float(tp["edge"]) -
-                  (p.zg if up else p.zd)) <= 1e-6):
-            row.update({"keep": False, "reason": "edge 与中枢 ZG/ZD 不符"})
-        owner = getattr(seg, "owned_by", None)
-        row["seal_seg_owner"] = owner
-        row["owned_ref_ok"] = True if owner is not None else None
-        if row["keep"]:
-            price, pos = ext
-            edge = p.zg if up else p.zd
-            lo_b, hi_b = sorted((seg.start.extreme_src, seg.end.extreme_src))
-            verdict = max(lo_b, hi_b)     # 离开段走完才判得出三类点
-            born = max(verdict, pos)
-            st = _state(bars, born, up, price, edge)
-            rec = {
-                "kind": kind,
-                "class": 3, "level": p.level,
-                "direction": "up" if up else "down",
-                "price": round(price, 2), "bar": pos,
-                "position_bar": pos, "verdict_bar": verdict, "born_at": born,
-                "confirmed_at": st["confirmed_at"],
-                "invalidated_at": st["invalidated_at"],
-                "expired_at": st["expired_at"],
-                "state": st["state"],
-                "emits_signal": False,
-                "seal_seg_owner": owner,
-                "source": {"pivot": p.idx + 1, "seal_seg": seg_idx,
-                           "edge": p.zg if up else p.zd},
-            }
-            keep.append(rec)
-            row["signal"] = {"kind": rec["kind"], "bar": pos,
-                             "price": rec["price"], "state": rec["state"]}
+        anchor = info["anchor"]
+        rec = {
+            "kind": kind,
+            "class": 3,
+            "level": p.level,
+            "direction": "up" if bullish else "down",
+            "price": round(anchor["price"], 2),
+            "bar": anchor["bar"],
+            "emits_signal": False,
+            "seal_seg_owner": (p.evidence or {}).get("seal_seg_owner"),
+            "source": {"pivot": p.idx + 1, "pivot_id": p.idx + 1,
+                       "anchor_level": info["anchor_level"],
+                       "anchor_is_level_end": info["anchor_is_level_end"],
+                       "seal_seg": info.get("seal_seg", tp.get("seg")),
+                       "depart_rung": info.get("depart_rung"),
+                       "pullback_rung": info.get("pullback_rung"),
+                       "edge": edge,
+                       "gap": round(info["gap"], 4),
+                       "marginal": info.get("marginal", False),
+                       "confirmed_at": int(info["pullback_confirmed_at"])},
+        }
+        rec = _finalize(rec, bars, anchor["bar"], int(info["pullback_confirmed_at"]),
+                        bullish, edge)
+        keep.append(rec)
+        row["signal"] = {"kind": rec["kind"], "bar": rec["bar"],
+                         "price": rec["price"], "state": rec["state"]}
         rows.append(row)
     return {"review": rows, "signals": keep}
 
 
-# ---------------------------------------------------------------- 时间语义断言
-def assert_time_order(signals: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """恒等式：`confirmed_at >= verdict_bar`、`born_at >= position_bar`、
-    `confirmed_at >= born_at`；违反即抛错（不许静默）。"""
+# ---------------------------------------------------------------- G19 四字段
+def assert_four_fields(signals: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """G19：`position_bar == born_at`、`confirmed_at == 源段 c1`、
+    `born_at <= confirmed_at <= verdict_bar`；违反即抛错（不许静默）。"""
     bad: List[Dict[str, Any]] = []
     for x in signals:
-        pos, vb = x["position_bar"], x["verdict_bar"]
-        born, conf = x["born_at"], x.get("confirmed_at")
-        if born < pos:
-            bad.append({"kind": x["kind"], "bar": x["bar"], "field": "born_at<position_bar",
-                        "position_bar": pos, "born_at": born})
-        if conf is not None:
-            if conf < vb:
-                bad.append({"kind": x["kind"], "bar": x["bar"], "field": "confirmed_at<verdict_bar",
-                            "verdict_bar": vb, "confirmed_at": conf})
-            if conf < born:
-                bad.append({"kind": x["kind"], "bar": x["bar"], "field": "confirmed_at<born_at",
-                            "born_at": born, "confirmed_at": conf})
+        pos, born = x["position_bar"], x["born_at"]
+        conf, verdict = x.get("confirmed_at"), x.get("verdict_bar")
+        src_conf = (x.get("source") or {}).get("confirmed_at")
+        if pos != born:
+            bad.append({"kind": x["kind"], "bar": x["bar"], "rule": "G19",
+                        "field": "position_bar!=born_at", "position_bar": pos,
+                        "born_at": born})
+        if conf is None or src_conf is None or conf != src_conf:
+            bad.append({"kind": x["kind"], "bar": x["bar"], "rule": "G19",
+                        "field": "confirmed_at!=源段 c1", "confirmed_at": conf,
+                        "source_confirmed_at": src_conf})
+        if conf is None or verdict is None or not (born <= conf <= verdict):
+            bad.append({"kind": x["kind"], "bar": x["bar"], "rule": "G19",
+                        "field": "born<=confirmed<=verdict", "born_at": born,
+                        "confirmed_at": conf, "verdict_bar": verdict})
     if bad:
-        raise ValueError(f"信号时间语义倒挂 {len(bad)} 条: {bad[:3]}")
+        raise ValueError(f"G19 四字段违规 {len(bad)} 条: {bad[:3]}")
     return bad
 
 
-# ---------------------------------------------------------------- 容量断言（G11 同类）
-def assert_third_capacity(rows: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """每个中枢最多 1 条三类点信号（封口唯一）。
-
-    同一中枢出现第 2 条即结构错误：抛 `ValueError`，不静默、不自行取舍。
-    """
-    seen: Dict[int, Dict[str, Any]] = {}
+# ---------------------------------------------------------------- G20 一枢一点 + 级别端点
+def assert_third_level_anchor(rows: Sequence[Dict[str, Any]],
+                              pivots_with_seal: int) -> List[Dict[str, Any]]:
+    """G20：三类点锚点必须落在自身级别的端点上（L3=线段、L4=rung），
+    且每中枢 ≤1 条、总数 ≤ 有封口的中枢数；违反即抛错。"""
     bad: List[Dict[str, Any]] = []
+    seen: Dict[int, Dict[str, Any]] = {}
     for r in rows:
-        pid = int(r["source"]["pivot"])
+        pid = int(r["source"]["pivot_id"])
+        if not r["source"].get("anchor_is_level_end"):
+            bad.append({"rule": "G20", "reason": "anchor_not_level_end",
+                        "pivot": pid, "level": r["level"], "bar": r["bar"]})
         if pid in seen:
-            bad.append({"pivot": pid,
-                        "first": {"kind": seen[pid]["kind"], "bar": seen[pid]["bar"]},
-                        "dup": {"kind": r["kind"], "bar": r["bar"]},
-                        "rule": "每中枢 ≤1 条三类点（封口唯一）"})
+            bad.append({"rule": "G20", "reason": "每中枢 ≤1 条三类点",
+                        "pivot": pid, "first": seen[pid]["bar"], "dup": r["bar"]})
         else:
             seen[pid] = r
+    if len(rows) > pivots_with_seal:
+        bad.append({"rule": "G20", "reason": "third_points > pivots_with_seal",
+                    "third": len(rows), "pivots_with_seal": pivots_with_seal})
     if bad:
-        raise ValueError(f"三类点容量违规：{len(bad)} 个中枢出现多条信号 {bad[:3]}")
+        raise ValueError(f"G20 三类点端点/容量违规 {len(bad)} 条: {bad[:3]}")
     return bad
+
+
+# ---------------------------------------------------------------- G21 方向
+def assert_direction(signals: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """G21：上行趋势顶背驰只出 S1、下行趋势底背驰只出 B1，禁止反号。"""
+    bad: List[Dict[str, Any]] = []
+    for x in signals:
+        if x["class"] != 1:
+            continue
+        trend_dir = (x.get("source") or {}).get("divergence", {}).get("trend_direction")
+        want = "sell1" if trend_dir == "up" else "buy1"
+        if x["kind"] != want:
+            bad.append({"rule": "G21", "reason": "一类点方向反号",
+                        "trend_direction": trend_dir, "kind": x["kind"],
+                        "want": want, "bar": x["bar"]})
+        if x["kind"] == "buy1" and trend_dir == "up":
+            bad.append({"rule": "G21", "reason": "buy_born_on_up_trend", "bar": x["bar"]})
+        if x["kind"] == "sell1" and trend_dir == "down":
+            bad.append({"rule": "G21", "reason": "sell_born_on_down_trend", "bar": x["bar"]})
+    if bad:
+        raise ValueError(f"G21 方向违规 {len(bad)} 条: {bad[:3]}")
+    return bad
+
+
+# ---------------------------------------------------------------- 三类点去重（pivot_id）
+def dedupe_third(rows: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """去重键 = `pivot_id`：每中枢只留第一条，其余进 `duplicate_third`。"""
+    seen: Dict[int, Dict[str, Any]] = {}
+    keep: List[Dict[str, Any]] = []
+    dup: List[Dict[str, Any]] = []
+    for r in rows:
+        pid = int(r["source"]["pivot_id"])
+        if pid in seen:
+            dup.append({"pivot_id": pid, "kept_bar": seen[pid]["bar"], "dup_bar": r["bar"]})
+        else:
+            seen[pid] = r
+            keep.append(r)
+    return {"signals": keep, "duplicate_third": dup}
 
 
 # ---------------------------------------------------------------- 主入口
 def build_signals(cfg: ChanConfig, divergences: Sequence[Dict[str, Any]],
                   pivots: Sequence[Pivot], segs: Sequence[Segment],
-                  bars: Sequence[Bar]) -> Dict[str, Any]:
+                  bars: Sequence[Bar], rungs: Sequence[Rung] = ()) -> Dict[str, Any]:
     first: List[Dict[str, Any]] = []
     for d in divergences:
         s = first_class(d, segs, bars)
@@ -313,13 +413,16 @@ def build_signals(cfg: ChanConfig, divergences: Sequence[Dict[str, Any]],
         s2 = second_class(s, bars)
         if s2 is not None:
             second.append(s2)
-    third = third_class(pivots, segs, bars)
-    third_capacity_violations = assert_third_capacity(third["signals"])
-    signals = sorted(first + second + third["signals"],
+    third = third_class(pivots, segs, bars, rungs)
+    deduped = dedupe_third(third["signals"])
+    pivots_with_seal = sum(1 for p in pivots if (p.evidence or {}).get("third_point"))
+    anchor_violations = assert_third_level_anchor(deduped["signals"], pivots_with_seal)
+    signals = sorted(first + second + deduped["signals"],
                      key=lambda x: (x["bar"], x["class"], x["kind"]))
-    time_order_violations = assert_time_order(signals)
+    four_violations = assert_four_fields(signals)
+    direction_violations = assert_direction(signals)
     counts = {
-        "c1": len(first), "c2": len(second), "c3": len(third["signals"]),
+        "c1": len(first), "c2": len(second), "c3": len(deduped["signals"]),
         "buy1": sum(1 for x in signals if x["kind"] == "buy1"),
         "sell1": sum(1 for x in signals if x["kind"] == "sell1"),
         "buy2": sum(1 for x in signals if x["kind"] == "buy2"),
@@ -333,6 +436,8 @@ def build_signals(cfg: ChanConfig, divergences: Sequence[Dict[str, Any]],
     return {
         "signals": signals,
         "third_point_review": third["review"],
+        "third_point_rejects": [r for r in third["review"] if not r["keep"]],
+        "duplicate_third": deduped["duplicate_third"],
         "counts": counts,
         "state_distribution": states,
         "funnel": {
@@ -342,11 +447,28 @@ def build_signals(cfg: ChanConfig, divergences: Sequence[Dict[str, Any]],
             "first_class_dropped": sum(1 for d in divergences
                                        if d.get("kind") == "TREND") - len(first),
             "third_total": len(third["review"]),
-            "third_kept": len(third["signals"]),
-            "third_dropped": len(third["review"]) - len(third["signals"]),
-            "time_order_violations": len(time_order_violations),
-            "third_capacity_violations": len(third_capacity_violations),
-            "third_centers": len({int(x["source"]["pivot"]) for x in third["signals"]}),
+            "third_kept": len(deduped["signals"]),
+            "third_dropped": len(third["review"]) - len(deduped["signals"]),
+            "third_l3": sum(1 for x in deduped["signals"] if x["level"] == "L3"),
+            "third_l4": sum(1 for x in deduped["signals"] if x["level"] == "L4"),
+            "third_centers": len({int(x["source"]["pivot_id"])
+                                  for x in deduped["signals"]}),
+            "pivots_with_seal": pivots_with_seal,
+            "duplicate_third": len(deduped["duplicate_third"]),
+            "four_field_violations": len(four_violations),
+            "anchor_not_level_end": sum(1 for r in third["review"]
+                                        if r.get("anchor_is_level_end") is False),
+            "direction_violations": len(direction_violations),
+            "g19": len(four_violations), "g20": len(anchor_violations),
+            "g21": len(direction_violations),
+            "buy_born_on_up_trend": sum(
+                1 for x in signals
+                if (x.get("source") or {}).get("divergence", {}).get("trend_direction") == "up"
+                and x["kind"] == "buy1"),
+            "sell_born_on_down_trend": sum(
+                1 for x in signals
+                if (x.get("source") or {}).get("divergence", {}).get("trend_direction") == "down"
+                and x["kind"] == "sell1"),
         },
         "config_hash": cfg.hash,
     }

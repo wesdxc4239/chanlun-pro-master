@@ -78,7 +78,7 @@
 </head>
 <body>
 <div class="banner">
-  PR4 · 新账本（中枢 30 / 走势类型 19 / 背驰 1 / 信号 25）+ <b>stateAt(cursor)</b> 回放
+  PR4 · 新账本（中枢 30 / 走势类型 19 / 背驰 1 / 信号 20）+ <b>stateAt(cursor)</b> 回放
   <small>回放只返回 cursor 时点已存在的对象及其当时状态（born_at / confirmed_at / invalidated_at / expired_at）；
   <b>emits_signal=false</b>，不产生交易指令；禁止用于交易判断。</small>
 </div>
@@ -138,7 +138,7 @@
   </div>
   <div class="scroll" id="segTable" style="max-height:300px"></div>
 
-  <h2>四、中枢账本 <em>30 个 = 23 L3 + 7 L4；L4 为 seg_count≥9 升级，单对象不复制</em></h2>
+  <h2>四、中枢账本 <em>30 个 = 23 L3 + 7 L4；L4 为 seg_count≥9 升级，单对象不复制；三类点按级别取端点（L3 线段 / L4 rung）</em></h2>
   <div class="scroll" id="pivotTable"></div>
 
   <h2>五、走势类型 <em>趋势 10（L3 7 + L4 3）/ 盘整 9；R-TREND 分离方向 + R-TURN 前链优先</em></h2>
@@ -147,8 +147,11 @@
   <h2>六、背驰账本 <em>A3 + A4a + A6-R3：五门全过才入账；emits_signal=false</em></h2>
   <div id="divBox"></div>
 
-  <h2>七、信号账本 <em>一类 1（INVALIDATED）/ 二类 0 / 三类 24；状态按 stateAt 判定</em></h2>
+  <h2>七、信号账本 <em>一类 1（S1 顶背驰→一卖，INVALIDATED @8931）/ 二类 0（父失效 + ATR 门已删）/ 三类 19（L3 17 + L4 2）；状态按 stateAt 判定</em></h2>
+  <div id="sigEvidence"></div>
   <div class="scroll" id="sigTable"></div>
+  <h2 style="margin-top:12px">七之二、信号剔除台账 <em>signal_rejects：L4 回抽重入中枢（pullback_reentered）不进账本</em></h2>
+  <div class="scroll" id="rejectTable"></div>
 
   <h2>八、自查 <em>页面渲染数字必须与 JSON 一致；stateAt 三个游标与构建期快照逐字段比对</em></h2>
   <div id="selfCheck"></div>
@@ -220,7 +223,7 @@ function renderHead(){
     `<span class="chip">engine ${esc(M.engine_commit)}</span>`,
     `<span class="chip">hash ${esc(M.structure_hash.slice(0,12))}…</span>`,
     `<span class="chip ${c.signature_groups===0?'ok':'bad'}">同签名组 ${c.signature_groups}</span>`,
-    `<span class="chip ok">G4–G9 全 0</span>`
+    `<span class="chip ok">G4–G21 全 0</span>`
   ].join('');
 }
 function renderCounts(){
@@ -233,10 +236,11 @@ function renderCounts(){
     ['走势类型', c.trends, `趋势 ${c.trend}（L3 ${c.trend_L3}+L4 ${c.trend_L4}）/ 盘整 ${c.consolidation}`],
     ['背驰', c.divs, `${c.div_trend} 条 TREND · 五门全过`],
     ['信号', c.signals, `一类 ${c.c1} / 二类 ${c.c2} / 三类 ${c.c3}`],
-    ['三类点状态', `${c.third_confirmed}/${c.third}`, `已确认 ${c.third_confirmed} · 已失效 ${c.third_invalidated} · 覆盖 ${c.third_centers} 个中枢（每中枢 ≤1）`],
-    ['信号状态', `${c.sig_confirmed}/${c.sig_invalidated}`, 'CONFIRMED / INVALIDATED'],
-    ['门违规', c.g4+c.g6+c.g7+c.g8+c.g9+c.third_capacity_violations,
-      `G4 ${c.g4} · G6 ${c.g6} · G7 ${c.g7} · G8 ${c.g8} · G9 ${c.g9} · 三类点容量 ${c.third_capacity_violations}`]
+    ['三类点状态', `${c.third_kept}/${c.third}`,
+      `保留 ${c.third_kept}（L3 ${c.third_l3} + L4 ${c.third_l4}）· 剔除 ${c.third_rejected} · 已确认 ${c.third_confirmed} · 已失效 ${c.third_invalidated} · 覆盖 ${c.third_centers} 个中枢（每中枢 ≤1）`],
+    ['信号状态', `${c.sig_confirmed}/${c.sig_invalidated}`, `CONFIRMED / INVALIDATED · 一类 ${c.c1_kinds||'—'}`],
+    ['门违规', c.g4+c.g6+c.g7+c.g8+c.g9+c.g19+c.g20+c.g21,
+      `G4 ${c.g4} · G6 ${c.g6} · G7 ${c.g7} · G8 ${c.g8} · G9 ${c.g9} · G19 ${c.g19} · G20 ${c.g20} · G21 ${c.g21}`]
   ];
   $('#countCards').innerHTML = cards.map(([k,v,n])=>`<div class="card">
     <div class="k"><span>${k}</span></div><div class="v">${v}</div><div class="n">${esc(n)}</div></div>`).join('');
@@ -553,7 +557,9 @@ function renderPivots(){
       <td class="mono">${fmt(p.gg)}</td><td class="mono">${fmt(p.dd)}</td>
       <td class="mono">${p.s}–${p.e}</td><td class="mono">${p.sc}</td>
       <td class="mono">${(p.spans||[]).join(',')||'—'}</td>
-      <td>${p.third?`${p.third.kind} ${fmt(p.third.price)} <span class="tag ${p.third.state==='CONFIRMED'?'ok':'bad'}">${p.third.state||'—'}</span>`:'—'}</td>
+      <td>${p.third?(p.third.rejected
+        ? `${p.third.kind} <span class="tag bad">REJECTED</span> <span style="color:#8fa3bf">${esc(p.third.reason)}</span>`
+        : `${p.third.kind} ${fmt(p.third.anchor)} @${p.third.bar} <span class="tag ${p.third.anchor_level==='rung'?'L4':'L3'}">${p.third.anchor_level||'—'}</span> <span class="tag ${p.third.state==='CONFIRMED'?'ok':'bad'}">${p.third.state||'—'}</span>${p.third.marginal?' <span class="tag warn">marginal</span>':''}`):'—'}</td>
       <td>${esc(p.state||'—')}</td></tr>`).join('')+`</tbody></table>`;
 }
 function renderTrends(){
@@ -593,6 +599,47 @@ function renderDiv(){
         <tbody>${gateRows}</tbody></table>
     </div>`;
   }).join('');
+}
+/* ================= 渲染：一类点/三类点证据面板 ================= */
+function renderSigEvidence(){
+  const box=$('#sigEvidence');
+  const c1=D.signals.filter(x=>x.cls===1);
+  const cards=c1.map(x=>{
+    const s=x.src||{};
+    return `<div class="card" style="margin-bottom:8px">
+      <div class="k"><span>一类点 ${x.kind} · ${x.lv} · ${x.dir} · 源段 c=seg${s.seg}（${s.divergence?.trend_direction} 趋势背驰）</span>
+        <span class="tag ${x.state==='INVALIDATED'?'bad':'ok'}">${x.state}${x.invalidated_at!=null?` @${x.invalidated_at}`:''}</span></div>
+      <div class="n" style="margin-top:6px;font-size:11.5px">
+        <b>anchor</b> = c 段 <span class="mono">e/ep</span> → bar <span class="mono">${x.bar}</span> @ <span class="mono">${fmt(x.price)}</span>
+        （不是 s/sp）·
+        <b>confirm</b> = 源段 <span class="mono">c1</span> → <span class="mono">${x.confirmed_at}</span>
+        （不是 e+1）·
+        <b>position_bar</b> <span class="mono">${x.position_bar}</span> = born_at <span class="mono">${x.born_at}</span> ·
+        <b>verdict_bar</b> <span class="mono">${x.verdict_bar}</span> ·
+        <b>失效</b> 严格 ${x.dir==='down'?'high &gt;':'low &lt;'} anchor → bar <span class="mono">${x.invalidated_at??'—'}</span> ·
+        <b>macd_params</b> <span class="mono">[${(x.macd_params||[]).join(',')}]</span> ·
+        emits_signal <b>${x.emit}</b>
+      </div></div>`;
+  }).join('');
+  const c2=D.signals.filter(x=>x.cls===2).length;
+  box.innerHTML = (cards||'<div class="note">0 条一类点</div>')+
+    `<div class="note">二类点 ${c2} 条：父一类点 ${c1.length?c1.map(x=>x.state).join('/'):'—'} 已失效 → 不出二类点；ATR 门已删除，gap 仅 <span class="mono">diagnostic_only</span>。</div>`;
+}
+function renderRejects(){
+  const rows=D.signal_rejects||[];
+  if(!rows.length){ $('#rejectTable').innerHTML='<div class="note">0 条剔除</div>'; return; }
+  $('#rejectTable').innerHTML=`<table><thead><tr><th>中枢</th><th>级</th><th>kind</th><th>封口段</th>
+    <th>离开 rung</th><th>回抽 rung</th><th>回抽端点</th><th>gap</th><th>剔除原因</th></tr></thead><tbody>`+
+    rows.map(r=>`<tr>
+      <td class="mono">P${r.pivot}</td>
+      <td><span class="tag ${r.level}">${r.level}</span></td>
+      <td class="mono">${esc(r.kind)}</td>
+      <td class="mono">seg${r.seal_seg}</td>
+      <td class="mono">${r.depart_rung??'—'}</td>
+      <td class="mono">${r.pullback_rung??'—'}</td>
+      <td class="mono">${r.anchor?`${r.anchor.bar} @ ${fmt(r.anchor.price)}`:'—'}</td>
+      <td class="mono">${r.gap==null?'—':fmt(r.gap)}</td>
+      <td><span class="tag bad">${esc(r.reason||'—')}</span></td></tr>`).join('')+`</tbody></table>`;
 }
 function renderSignals(){
   $('#sigTable').innerHTML=`<table><thead><tr><th>类</th><th>kind</th><th>级</th><th>向</th><th>价</th>
@@ -638,7 +685,9 @@ function selfCheck(){
   add('中枢数', c.pivots, D.pivots.length);
   add('中枢 L3', c.pivots_L3, D.pivots.filter(p=>p.lv==='L3').length);
   add('中枢 L4', c.pivots_L4, D.pivots.filter(p=>p.lv==='L4').length);
-  add('三类点数', c.third, D.pivots.filter(p=>p.third).length);
+  add('三类点数（中枢侧）', c.third, D.pivots.filter(p=>p.third).length);
+  add('三类点保留', c.third_kept, D.pivots.filter(p=>p.third&&!p.third.rejected).length);
+  add('三类点剔除', c.third_rejected, D.pivots.filter(p=>p.third&&p.third.rejected).length);
   add('走势类型数', c.trends, D.trends.length);
   add('趋势数', c.trend, D.trends.filter(t=>t.kind==='trend').length);
   add('盘整数', c.consolidation, D.trends.filter(t=>t.kind==='consolidation').length);
@@ -647,11 +696,25 @@ function selfCheck(){
   add('一类点', c.c1, D.signals.filter(x=>x.cls===1).length);
   add('二类点', c.c2, D.signals.filter(x=>x.cls===2).length);
   add('三类点信号', c.c3, D.signals.filter(x=>x.cls===3).length);
+  add('三类点 L3/L4', `${c.third_l3}/${c.third_l4}`,
+    `${D.signals.filter(x=>x.cls===3&&x.lv==='L3').length}/${D.signals.filter(x=>x.cls===3&&x.lv==='L4').length}`);
   add('三类点覆盖中枢数', c.third_centers,
-    new Set(D.signals.filter(x=>x.cls===3).map(x=>x.src.pivot)).size);
-  add('三类点容量违规', 0, D.counts.third_capacity_violations);
-  add('中枢侧三类点', c.third, D.pivots.filter(p=>p.third).length);
-  add('中枢/信号状态一致', 0, D.pivots.filter(p=>p.third && p.third.state!==(D.signals.find(x=>x.cls===3&&x.src.pivot===p.i)||{}).state).length);
+    new Set(D.signals.filter(x=>x.cls===3).map(x=>x.src.pivot_id)).size);
+  add('一枢一点（去重）', c.c3,
+    new Set(D.signals.filter(x=>x.cls===3).map(x=>x.src.pivot_id)).size);
+  add('三类点 ≤ 有封口中枢', 1, D.signals.filter(x=>x.cls===3).length<=c.pivots_with_seal?1:0);
+  add('G20 违规', 0, D.counts.g20);
+  add('G19 违规', 0, D.counts.g19);
+  add('G21 违规', 0, D.counts.g21);
+  add('buy 生于上行趋势', 0, D.counts.buy_born_on_up_trend);
+  add('sell 生于下行趋势', 0, D.counts.sell_born_on_down_trend);
+  add('锚点都是级别端点', 0, D.counts.anchor_not_level_end);
+  add('中枢/信号状态一致', 0,
+    D.pivots.filter(p=>p.third&&!p.third.rejected&&
+      p.third.state!==(D.signals.find(x=>x.cls===3&&x.src.pivot_id===p.i)||{}).state).length);
+  add('被剔除三类点无信号', 0,
+    D.pivots.filter(p=>p.third&&p.third.rejected&&
+      D.signals.some(x=>x.cls===3&&x.src.pivot_id===p.i)).length);
   add('信号 CONFIRMED', c.sig_confirmed, D.signals.filter(x=>x.state==='CONFIRMED').length);
   add('信号 INVALIDATED', c.sig_invalidated, D.signals.filter(x=>x.state==='INVALIDATED').length);
   add('逐段行数', c.seg_rows, D.segments.length);
@@ -720,7 +783,7 @@ renderHead(); renderCounts(); renderLegend(); renderFoot();
 chart = makeChart($('#mainChart'));
 chart.setWindow(D.window[0],D.window[1]);
 chart.resize();
-renderSegTable(); renderPivots(); renderTrends(); renderDiv(); renderSignals();
+renderSegTable(); renderPivots(); renderTrends(); renderDiv(); renderSigEvidence(); renderSignals(); renderRejects();
 bind();
 renderState();
 selfCheck();

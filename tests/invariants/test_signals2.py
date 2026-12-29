@@ -1,6 +1,20 @@
-"""PR2 信号层（signals2）验收：一类点门槛、二类点 gap、三类点 range 校验、状态机。"""
+"""S1-R2 信号层验收（9 条）：方向 / 锚点 / 确认位 / 游标 / 失效严格 /
+一枢一点去重 / L4 端点与回抽重入 / 二类点父失效 / 页面 JS 与 Python 对拍。
+
+裁定要点（2026-12-29）：
+- 上行趋势顶背驰 → S1（一卖）、下行底背驰 → B1（一买），禁止反号；
+- 一类点锚点 = c 段 `e/ep`（8886 @ 4016.39），`confirmed_at` = 源段 c1（8911）；
+- 失效严格越过锚点价（high > 4016.39）→ 8931 @ 4016.70；
+- 三类点锚点按级别取端点：L3 线段、L4 rung；L4 回抽重入即剔除。
+"""
 from __future__ import annotations
 
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -9,134 +23,237 @@ import pytest
 from chanstruct.config import ChanConfig
 from chanstruct.engine import ChanEngine
 from chanstruct.feed import CsvBarFeed
-from chanstruct.signals2 import (GAP_K, TICK, _state, assert_third_capacity,
-                                 assert_time_order, build_signals, first_class,
-                                 second_class)
+from chanstruct.signals2 import (_resolve, assert_direction,
+                                 assert_third_level_anchor, second_class)
+
+ROOT = Path(__file__).resolve().parents[2]
+CSV = ROOT / "_work/sh000001_1m.csv"
 
 
 @pytest.fixture(scope="module")
 def snap():
-    csv = Path(__file__).resolve().parents[2] / "_work/sh000001_1m.csv"
-    return ChanEngine(ChanConfig()).rebuild(list(CsvBarFeed(str(csv))))
+    return ChanEngine(ChanConfig()).rebuild(list(CsvBarFeed(str(CSV))))
 
 
-def test_first_class_only_from_confirmed_trend(snap):
-    """一类点只由 TREND + state=CONFIRMED 产生，level 继承背驰级别。"""
+@pytest.fixture(scope="module")
+def bars():
+    return list(CsvBarFeed(str(CSV)))
+
+
+def _first(snap):
     first = [s for s in snap.signals if s["class"] == 1]
     assert len(first) == 1
-    s = first[0]
-    assert s["kind"] == "buy1" and s["level"] == "L3" and s["direction"] == "up"
-    assert s["bar"] <= s["confirmed_at"] or s["confirmed_at"] is None
-    assert s["emits_signal"] is False
-    conf_trend = [d for d in snap.divergences
-                  if d["kind"] == "TREND" and d["state"] == "CONFIRMED"]
-    assert len(first) == len(conf_trend)
+    return first[0]
 
 
-def test_second_class_gap_rule(snap):
-    """二类点必须满足 gap >= max(tick, k*ATR)；本样本回抽不足 → 0 条。"""
-    first = [s for s in snap.signals if s["class"] == 1][0]
-    assert [s for s in snap.signals if s["class"] == 2] == []
-    # 手工核算：一买后第一次回抽 0.87 < 1.0*ATR（故无二类点）
-    csv = Path(__file__).resolve().parents[2] / "_work/sh000001_1m.csv"
-    bars = list(CsvBarFeed(str(csv)))
-    assert second_class(first, bars) is None
+# ---------------------------------------------------------------- 1. 方向（G21）
+def test_direction_top_divergence_is_sell1(snap):
+    """上行趋势顶背驰只能出 S1；下行底背驰只能出 B1（禁止反号）。"""
+    s = _first(snap)
+    assert s["kind"] == "sell1"
+    assert s["direction"] == "down"
+    assert s["source"]["divergence"]["trend_direction"] == "up"
+    f = snap.signals_report["funnel"]
+    assert f["buy_born_on_up_trend"] == 0
+    assert f["sell_born_on_down_trend"] == 0
+    assert f["g21"] == 0
+    # 反例：把 sell1 说成生于上行趋势的 buy1 → G21 必须抛错
+    bad = {"kind": "buy1", "class": 1, "bar": 8886,
+           "source": {"divergence": {"trend_direction": "up"}}}
+    with pytest.raises(ValueError):
+        assert_direction([bad])
+    flipped = {"kind": "sell1", "class": 1, "bar": 8886,
+               "source": {"divergence": {"trend_direction": "down"}}}
+    with pytest.raises(ValueError):
+        assert_direction([flipped])
 
 
-def test_third_class_range_review(snap):
-    """三类点按 range 口径逐条校验：24/24 保留，无一剔除。"""
+# ---------------------------------------------------------------- 2. 锚点
+def test_anchor_is_c_segment_end(snap, bars):
+    """锚点必须是 c 段 e/ep（8886 @ 4016.39），不是 s/sp（8623 / 3983.00）。"""
+    s = _first(snap)
+    seg = snap.segments[s["source"]["seg"]]
+    assert s["bar"] == seg["end"]["extreme_src"] == 8886
+    assert seg["start"]["extreme_src"] == 8623
+    assert s["price"] == round(float(seg["end"]["price"]), 2) == 4016.39
+    assert abs(s["price"] - float(seg["start"]["price"])) > 1.0
+    assert abs(bars[s["bar"]].high - float(seg["end"]["price"])) < 1e-6
+    # 反例：锚点写成 s/sp → 与端点价不符
+    assert s["price"] != round(float(seg["start"]["price"]), 2)
+
+
+# ---------------------------------------------------------------- 3. 确认位
+def test_confirmed_at_is_source_seg_c1(snap):
+    """confirmed_at = 源段 c1（8911），不是 e+1（8887）。"""
+    s = _first(snap)
+    seg = snap.segments[s["source"]["seg"]]
+    assert seg["confirmed_at"] == 8911
+    assert s["confirmed_at"] == seg["confirmed_at"] == s["source"]["confirmed_at"]
+    assert s["confirmed_at"] != s["bar"] + 1
+    assert s["position_bar"] == s["born_at"] == 8886
+    assert s["born_at"] <= s["confirmed_at"] <= s["verdict_bar"]
+    assert s["verdict_bar"] == s["invalidated_at"] == 8931
+
+
+# ---------------------------------------------------------------- 4. 游标
+def _sig_state_at(x, cursor):
+    """与页面 `sigStateAt` 同语义（此处走 demo 的 Python 实现，避免另写一份）。"""
+    sys.path.insert(0, str(ROOT / "demo"))
+    try:
+        from build_demo import sig_state_at  # noqa: PLC0415
+    finally:
+        sys.path.pop(0)
+    return sig_state_at(x, cursor)
+
+
+def test_cursor_state_semantics(snap):
+    """游标：<born 不可见、[born,confirmed) CANDIDATE、[confirmed,verdict) CONFIRMED、>=verdict 终态。"""
+    s = _first(snap)
+    assert _sig_state_at(s, 8885) is None
+    assert _sig_state_at(s, 8886) == "CANDIDATE"
+    assert _sig_state_at(s, 8900) == "CANDIDATE"
+    assert _sig_state_at(s, 8910) == "CANDIDATE"
+    assert _sig_state_at(s, 8911) == "CONFIRMED"
+    assert _sig_state_at(s, 8930) == "CONFIRMED"
+    assert _sig_state_at(s, 8931) == "INVALIDATED"
+    assert _sig_state_at(s, 15930) == "INVALIDATED"
+    # 三类点：confirmed_at = 回抽段 c1，确认前只能是 CANDIDATE
+    for x in (y for y in snap.signals if y["class"] == 3):
+        assert x["confirmed_at"] == x["source"]["confirmed_at"] >= x["born_at"]
+        assert _sig_state_at(x, x["confirmed_at"] - 1) in ("CANDIDATE", None)
+        assert _sig_state_at(x, x["confirmed_at"]) == "CONFIRMED"
+
+
+# ---------------------------------------------------------------- 5. 失效严格 >
+def test_invalidation_requires_strict_break(snap, bars):
+    """失效必须严格越界：high == anchor（8886 高 4016.39）不算失效，8931 才失效。"""
+    s = _first(snap)
+    price = float(snap.segments[s["source"]["seg"]]["end"]["price"])
+    assert bars[8886].high <= price + 1e-9
+    assert abs(bars[8886].high - price) < 1e-6
+    assert s["invalidated_at"] == 8931
+    assert bars[8931].high > price
+    # 反例（合成）：高 == 失效价不触发；高 > 失效价触发
+    flat = [NS(open=10, high=10.0, low=9.9, close=10.0) for _ in range(8)]
+    flat[3] = NS(open=10, high=10.5, low=9.8, close=10.2)      # 恰好等于失效价
+    st = _resolve(flat, 0, 1, False, 10.5)
+    assert st["state"] == "CONFIRMED" and st["invalidated_at"] is None
+    flat[3] = NS(open=10, high=10.51, low=9.8, close=10.2)     # 严格越过
+    st2 = _resolve(flat, 0, 1, False, 10.5)
+    assert st2["state"] == "INVALIDATED" and st2["invalidated_at"] == 3
+
+
+# ---------------------------------------------------------------- 6. 一枢一点
+def test_one_third_per_pivot(snap):
+    """去重键 = pivot_id：19 条 ↔ 19 个中枢，每中枢 ≤1，且 ≤ 有封口中枢数（24）。"""
     rep = snap.signals_report
-    assert rep["funnel"]["third_total"] == 24
-    assert rep["funnel"]["third_kept"] == 24
-    assert rep["funnel"]["third_dropped"] == 0
-    for row in rep["third_point_review"]:
-        assert row["keep"] is True
-        assert abs(row["range_extreme"] - row["price"]) <= 0.01
-    owners = [r for r in rep["third_point_review"] if r["seal_seg_owner"] is not None]
-    assert owners and all(r["owned_ref_ok"] for r in owners)
-
-
-def test_state_machine_invalidates_after_confirm():
-    """确认后跌破失效价 → INVALIDATED（不得停在 CONFIRMED）。"""
-    bars = [NS(open=10, high=10.5, low=9.5, close=10.0) for _ in range(6)]
-    bars[1] = NS(open=10, high=11.0, low=10.0, close=10.8)      # 确认
-    bars[2] = NS(open=10.8, high=10.9, low=10.4, close=10.6)
-    bars[3] = NS(open=10.6, high=10.7, low=9.4, close=9.6)      # 破失效价
-    st = _state(bars, 0, True, 10.5, 9.9)
-    assert st["confirmed_at"] == 1 and st["invalidated_at"] == 3
-    assert st["state"] == "INVALIDATED"
-    # 始终不破且越过确认线 → CONFIRMED
-    st2 = _state(bars[:3], 0, True, 10.5, 9.9)
-    assert st2["state"] == "CONFIRMED"
-
-
-def test_no_trading_instruction(snap):
-    for s in snap.signals:
-        assert s["emits_signal"] is False
-        for k in ("bar", "price", "born_at", "confirmed_at",
-                  "invalidated_at", "expired_at", "state"):
-            assert k in s
-        assert s["state"] in ("CANDIDATE", "CONFIRMED", "INVALIDATED", "EXPIRED")
-
-
-# ---------------------------------------------------------------- 时间语义（PR2-SIG2）
-def test_time_identity_no_inversion(snap):
-    """恒等式：born_at >= position_bar、confirmed_at >= verdict_bar/born_at。"""
-    assert snap.signals_report["funnel"]["time_order_violations"] == 0
-    for x in snap.signals:
-        assert x["born_at"] >= x["position_bar"]
-        if x["confirmed_at"] is not None:
-            assert x["confirmed_at"] >= x["verdict_bar"]
-            assert x["confirmed_at"] >= x["born_at"]
-
-
-def test_first_class_confirm_not_before_verdict():
-    """verdict_bar 晚于 position_bar 时，confirmed_at 不得早于 verdict_bar。"""
-    bars = [NS(open=10, high=10.2, low=9.8, close=10.0) for _ in range(120)]
-    for i in range(30, 60):                     # 价格下行到 9.0（c 段低点）
-        bars[i] = NS(open=10, high=10.0, low=9.0 + (i - 30) * 0.01,
-                     close=9.1 + (i - 30) * 0.01)
-    for i in range(60, 120):                    # 之后回升
-        bars[i] = NS(open=10, high=10.0 + (i - 60) * 0.01,
-                     low=9.5, close=9.6 + (i - 60) * 0.01)
-    div = {"kind": "TREND", "state": "CONFIRMED", "direction": "up", "level": "L3",
-           "b": 3, "c": 7, "chain": 0, "score": 0.5,
-           "c_bars": [31, 59], "b_bars": [10, 20],
-           "position_bar": 44, "verdict_bar": 90}
-    sig = first_class(div, [], bars)
-    assert sig is not None
-    assert sig["position_bar"] == 31        # c 段最低点所在的 bar
-    assert sig["verdict_bar"] == 90
-    assert sig["born_at"] == 90             # 背驰成立前不可观测
-    assert sig["confirmed_at"] is None or sig["confirmed_at"] >= 90
-
-
-def test_assert_time_order_rejects_inversion():
-    good = {"kind": "buy1", "bar": 10, "position_bar": 10, "verdict_bar": 12,
-            "born_at": 12, "confirmed_at": 13}
-    assert assert_time_order([good]) == []
-    bad = dict(good, confirmed_at=11)
-    with pytest.raises(ValueError):
-        assert_time_order([bad])
-
-
-# ---------------------------------------------------------------- 三类点容量（PR4-B）
-def test_third_capacity_one_per_center(snap):
-    """每个中枢最多 1 条三类点信号；本样本 24 条 ↔ 24 个中枢，1:1。"""
-    assert snap.signals_report["funnel"]["third_capacity_violations"] == 0
-    rows = [x for x in snap.signals if x["class"] == 3]
-    pids = [x["source"]["pivot"] for x in rows]
+    third = [x for x in snap.signals if x["class"] == 3]
+    pids = [x["source"]["pivot_id"] for x in third]
+    assert len(third) == 19
     assert len(pids) == len(set(pids))
-    assert snap.signals_report["funnel"]["third_centers"] == len(rows)
-    # 中枢侧（third_point）与信号侧必须同集合
-    with_tp = {p["idx"] + 1 for p in snap.pivots if p["evidence"].get("third_point")}
-    assert with_tp == set(pids)
-
-
-def test_third_capacity_rejects_duplicate():
-    """同一中枢第 2 条三类点 → 容量断言抛错（不静默合并）。"""
-    one = {"kind": "buy3", "bar": 10, "source": {"pivot": 7, "seal_seg": 3}}
-    assert assert_third_capacity([one]) == []
-    dup = {"kind": "sell3", "bar": 42, "source": {"pivot": 7, "seal_seg": 9}}
+    assert rep["funnel"]["pivots_with_seal"] == 24
+    assert len(third) <= rep["funnel"]["pivots_with_seal"]
+    assert rep["funnel"]["duplicate_third"] == 0
+    assert rep["funnel"]["g20"] == 0
+    assert rep["third_point_rejects"]  # 5 条剔除有台账
+    # 反例：同一 pivot 两条 → G20 抛错
+    one = {"kind": "buy3", "level": "L3", "bar": 10,
+           "source": {"pivot_id": 7, "anchor_is_level_end": True}}
+    dup = {"kind": "sell3", "level": "L3", "bar": 42,
+           "source": {"pivot_id": 7, "anchor_is_level_end": True}}
     with pytest.raises(ValueError):
-        assert_third_capacity([one, dup])
+        assert_third_level_anchor([one, dup], 24)
+    # 反例：混用级别端点 → anchor_not_level_end
+    mixed = {"kind": "sell3", "level": "L4", "bar": 11,
+             "source": {"pivot_id": 8, "anchor_is_level_end": False}}
+    with pytest.raises(ValueError):
+        assert_third_level_anchor([mixed], 24)
+
+
+# ---------------------------------------------------------------- 7. L4 端点与重入
+def test_l4_anchor_rung_and_pullback_reentry(snap):
+    """L4 三类点锚点必须落在 rung 端点；回抽重入中枢的 5 条剔除，P7 的 4995 不得出现。"""
+    rungs = {r["idx"]: r for r in snap.rungs}
+    third = [x for x in snap.signals if x["class"] == 3]
+    l4 = {x["source"]["pivot"]: x for x in third if x["level"] == "L4"}
+    assert set(l4) == {4, 23}
+    p4, p23 = l4[4], l4[23]
+    assert (p4["bar"], p4["price"]) == (4531, 3866.11)
+    assert (p23["bar"], p23["price"]) == (13714, 3890.72)
+    assert p4["source"]["pullback_rung"] == 9 and p4["source"]["depart_rung"] == 8
+    assert p23["source"]["pullback_rung"] == 27 and p23["source"]["depart_rung"] == 26
+    for x in (p4, p23):
+        assert x["source"]["anchor_level"] == "rung"
+        assert x["source"]["anchor_is_level_end"] is True
+        r = rungs[x["source"]["pullback_rung"]]
+        ends = {r["start"]["extreme_src"], r["end"]["extreme_src"]}
+        assert x["bar"] in ends                       # 锚点确实是 rung 端点
+    assert p4["source"]["marginal"] is True and abs(p4["source"]["gap"] - 1.07) < 0.01
+    assert p23["source"]["marginal"] is False
+    # 回抽重入 → 剔除（不进账本）
+    rejects = {r["pivot"]: r for r in snap.signals_report["third_point_rejects"]}
+    assert set(rejects) == {5, 7, 20, 24, 26}
+    assert all(r["reason"] == "pullback_reentered" for r in rejects.values())
+    assert not any(x["price"] == 3855.04 for x in snap.signals)   # P7 旧锚点不得出现
+    assert not any(x["source"]["pivot"] == 7 for x in third)
+
+
+# ---------------------------------------------------------------- 8. 二类点父失效
+def test_second_class_requires_live_parent(snap, bars):
+    """父 S1 已在 8931 失效 → 二类点 0 条（不用 ATR 解释）；ATR 门已删除。"""
+    s = _first(snap)
+    assert s["state"] == "INVALIDATED"
+    assert second_class(s, bars) is None
+    assert [x for x in snap.signals if x["class"] == 2] == []
+    # 反例（合成）：父仍 CONFIRMED 时，gap 很小也必须出二类点（无 ATR 门）
+    lump = [NS(open=100.0, high=100.4, low=100.0, close=100.2),
+            NS(open=100.2, high=100.8, low=100.2, close=100.6),
+            NS(open=100.6, high=101.2, low=100.6, close=101.0),
+            NS(open=101.0, high=101.0, low=100.3, close=100.5),
+            NS(open=100.5, high=100.5, low=100.05, close=100.2),
+            NS(open=100.2, high=100.7, low=100.4, close=100.6)]
+    parent = {"kind": "buy1", "class": 1, "level": "L3", "direction": "up",
+              "price": 100.0, "bar": 0, "position_bar": 0, "born_at": 0,
+              "verdict_bar": 5, "confirmed_at": 0, "state": "CONFIRMED",
+              "source": {"confirmed_at": 0}}
+    s2 = second_class(parent, lump)
+    assert s2 is not None and s2["class"] == 2
+    assert s2["diagnostic_only"] is True
+    assert s2["price"] == 100.05 and abs(s2["gap"]["value"] - 0.05) < 1e-9
+    assert "need" not in s2["gap"]
+
+
+# ---------------------------------------------------------------- 9. 页面 JS 对拍
+def test_page_js_matches_python(snap):
+    """页面 `sigStateAt`（独立 JS 实现）与 Python 逐游标对拍，防止前端短路。"""
+    if shutil.which("node") is None:
+        pytest.skip("node 不可用")
+    tpl = (ROOT / "demo" / "template.html").read_text(encoding="utf-8")
+    m = re.search(r"function sigStateAt\(x,c\)\{[\s\S]*?\n\}", tpl)
+    assert m, "模板里找不到 sigStateAt"
+    js_fn = m.group(0)
+    sigs = [{"born_at": x["born_at"], "confirmed_at": x.get("confirmed_at"),
+             "invalidated_at": x.get("invalidated_at"),
+             "expired_at": x.get("expired_at")} for x in snap.signals]
+    cursors = [8885, 8886, 8900, 8911, 8930, 8931, 14320, 15930, 3500]
+    script = (js_fn + "\nconst SIG=" + json.dumps(sigs) +
+              ";\nconst C=" + json.dumps(cursors) +
+              ";\nconsole.log(JSON.stringify(C.map(c=>SIG.map(x=>sigStateAt(x,c)))));")
+    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False,
+                                     encoding="utf-8") as fh:
+        fh.write(script)
+        path = fh.name
+    try:
+        out = subprocess.run(["node", path], capture_output=True, text=True,
+                             check=True).stdout
+    finally:
+        Path(path).unlink(missing_ok=True)
+    got = json.loads(out)
+    want = [[_sig_state_at(x, c) for x in snap.signals] for c in cursors]
+    assert got == want
+    # 本样本关键点再钉一次
+    i = next(k for k, x in enumerate(snap.signals) if x["class"] == 1)
+    assert got[cursors.index(8900)][i] == "CANDIDATE"
+    assert got[cursors.index(8911)][i] == "CONFIRMED"
+    assert got[cursors.index(8930)][i] == "CONFIRMED"
+    assert got[cursors.index(8931)][i] == "INVALIDATED"
