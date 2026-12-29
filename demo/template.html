@@ -226,7 +226,7 @@ function renderHead(){
     `<span class="chip">engine ${esc(M.engine_commit)}</span>`,
     `<span class="chip">hash ${esc(M.structure_hash.slice(0,12))}…</span>`,
     `<span class="chip ${c.signature_groups===0?'ok':'bad'}">同签名组 ${c.signature_groups}</span>`,
-    `<span class="chip ok">G4–G21 全 0</span>`
+    `<span class="chip ${(c.g19+c.g20+c.g21+c.g22)===0?'ok':'bad'}">G4–G22 全 0</span>`
   ].join('');
 }
 function renderCounts(){
