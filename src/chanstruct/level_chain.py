@@ -139,21 +139,20 @@ def center_spans(pivot: Any, rungs: Sequence[Any]) -> List[int]:
 
 
 def apply_center_layout(pivots: Sequence[Any], rungs: Sequence[Any]) -> List[Dict[str, Any]]:
-    """A1 + G4：回填 `spans_rungs` / `sub_of_center`，返回跨段违规（只记录，不挪切点）。
+    """A1 + G4：回填 `spans_rungs`，返回跨段违规（只记录，不挪切点）。
 
     G4：每个线段中枢必须 XOR(完整落在一段内, level_up 且 seg_count>=9)。
     - 未升级（seg_count<9）必须完整落在一段内，否则记 `未升级中枢跨段`；
     - 已升级（seg_count>=9）必须跨两个及以上走势段（A1：升级后必然跨段），
       只落在一段内同样记违规；
-    - 升级中枢是单个对象：只把被跨 rung 标 `sub_of_center`，不复制中枢。
+    - P-1（1B-6）：走势段归属改由段级 `covered_by` 表达（见 `apply_rung_diag`），
+      这里只记 `evidence["covered_by_spans"]` 作为审计值。
     """
     violations: List[Dict[str, Any]] = []
     covered: Dict[int, List[tuple]] = {}
     for r in rungs:
         r.sub_of_center = None
     for p in pivots:
-        if getattr(p, "sub_of_center", None) is not None:
-            continue                      # 升级中枢的子段：不计数、不参与 G4
         spans = center_spans(p, rungs)
         p.spans_rungs = spans
         upgraded = bool(getattr(p, "level_up", False) and getattr(p, "seg_count", 0) >= 9)
@@ -174,15 +173,11 @@ def apply_center_layout(pivots: Sequence[Any], rungs: Sequence[Any]) -> List[Dic
                 "level_up": False, "spans_rungs": spans,
                 "reason": "未升级中枢跨段（seg_count<9 不允许跨段）",
             })
-    # 同一走势段可能被两个升级中枢同时跨过：sub_of_center 取重叠段数最多者，
-    # 完整候选写入 evidence["sub_of_centers"]，不丢信息。
     for r in rungs:
         cand = covered.get(r.idx)
         if not cand:
             continue
-        cand = sorted(cand, key=lambda x: (-x[0], x[1]))
-        r.sub_of_center = cand[0][1]
-        r.evidence["sub_of_centers"] = [c[1] for c in cand]
+        r.evidence["covered_by_spans"] = sorted({c[1] for c in cand})
     return violations
 
 
@@ -228,18 +223,84 @@ def assert_no_same_level_overlap(pivots: Sequence[Any],
         {"violations": violations})
 
 
+def _absorbed(p: Any) -> tuple:
+    close = (getattr(p, "evidence", {}) or {}).get("close_seg")
+    end = close if close is not None else p.seg_end
+    return p.seg_start, end
+
+
+def l3_l4_overlaps(pivots: Sequence[Any],
+                   segments: Sequence[Any] = ()) -> List[Dict[str, Any]]:
+    """G7（2026-12-29 裁定）：L3 与 L4 的线段区间必须完全不相交。
+
+    两条同时检查：
+    1) ∀L3 c、∀L4 C：seg_span(c) ∩ seg_span(C) = ∅（共用边界段也算相交）；
+    2) ∀L3：每个吸收段的 `owned_by` 必须为 null。
+    """
+    out: List[Dict[str, Any]] = []
+    l3 = [p for p in pivots if not getattr(p, "level_up", False)]
+    l4 = [p for p in pivots if getattr(p, "level_up", False)]
+    for c in l3:
+        c0, c1 = _absorbed(c)
+        for cap in l4:
+            k0, k1 = _absorbed(cap)
+            if c0 <= k1 and k0 <= c1:
+                out.append({
+                    "rule": "G7", "l3": c.idx + 1, "l4": cap.idx + 1,
+                    "l3_span": [c0, c1], "l4_span": [k0, k1],
+                    "reason": "L3 与 L4 线段区间相交",
+                })
+        if segments:
+            bad = [i for i in range(c0, min(c1, len(segments) - 1) + 1)
+                   if getattr(segments[i], "owned_by", None) is not None]
+            if bad:
+                out.append({
+                    "rule": "G7", "l3": c.idx + 1, "l3_span": [c0, c1],
+                    "owned_segs": bad, "reason": "L3 吸收了 owned 段",
+                })
+    return out
+
+
+def assert_no_l3_l4_overlap(pivots: Sequence[Any], segments: Sequence[Any] = (),
+                            audit: Optional[Any] = None) -> List[Dict[str, Any]]:
+    """G7 阻断入口：返回违规清单；非空即写事件并抛 StructureGateError。"""
+    violations = l3_l4_overlaps(pivots, segments)
+    if not violations:
+        return violations
+    for v in violations:
+        if audit is not None:
+            audit.record("G7_L3_L4_OVERLAP", level="L3", object_id=v.get("l3"),
+                         action="blocked", detail=v)
+    raise StructureGateError(
+        "G7_L3_L4_OVERLAP",
+        f"{len(violations)} 处 L3 与 L4 相交/吸收 owned 段",
+        {"violations": violations})
+
+
+def signature_groups(pivots: Sequence[Any]) -> List[Dict[str, Any]]:
+    """P-3：按 (round(zg,2), round(zd,2)) 分组，返回成员 >1 的组（含跨级）。"""
+    groups: Dict[tuple, List[Dict[str, Any]]] = {}
+    for p in pivots:
+        key = (round(p.zg, 2), round(p.zd, 2))
+        groups.setdefault(key, []).append({
+            "id": p.idx + 1, "level": p.level,
+            "span": [p.seg_start, p.seg_end], "seg_count": getattr(p, "seg_count", 0),
+        })
+    return [{"zg_zd": list(k), "members": v} for k, v in groups.items() if len(v) > 1]
+
+
 def rung_center_problems(rungs: Sequence[Any],
                          seg_ctrs: Sequence[Dict[str, Any]] = ()) -> List[int]:
-    """A1 1.4 走势段不变量：
+    """A1 1.4 + P-1（1B-6）走势段不变量：
 
-    `rung.center_count >= 1 OR rung.sub_of_center != null
+    `rung.center_count >= 1 OR covered_by 非空
      OR rung.boundary in {"sample_start", "tentative_tail"}`
     """
     miss: List[int] = []
     for r in rungs:
         if getattr(r, "center_count", 0) >= 1:
             continue
-        if getattr(r, "sub_of_center", None) is not None:
+        if getattr(r, "covered_by", None):
             continue
         if getattr(r, "boundary", None) in ("sample_start", "tentative_tail"):
             continue

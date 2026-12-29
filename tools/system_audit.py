@@ -187,12 +187,12 @@ check("CHK-030", not g4_v,
       "REBASELINE A1-1.4-20261229：默认 center⊆rung，唯一例外 level_up 且 seg_count>=9；"
       "rung1(sample_start)/tentative_tail 不参与违规")
 rung_bad = [r.idx for r in rungs
-            if not (r.center_count >= 1 or r.sub_of_center is not None
+            if not (r.center_count >= 1 or r.covered_by
                     or r.boundary in ("sample_start", "tentative_tail"))]
 check("CHK-031", not g4_v and not rung_bad,
-      "G4 + 走势段不变量：center_count>=1 或 sub_of_center 或边界豁免",
+      "G4 + 走势段不变量：center_count>=1 或 covered_by 非空 或边界豁免",
       f"violations={len(g4_v)} rung_without_center={rung_bad}",
-      "REBASELINE A1-1.4-20261229：切点不动，16 个未升级跨段按段内重建；"
+      "REBASELINE PR1.5-1B-6-20261229：sub_of_center 口径废弃，改 covered_by（1..2 成员）；"
       "rung1 center_count=0(boundary=sample_start, counted=false)")
 piv_field_bad = []
 for p in pivs:
@@ -391,8 +391,8 @@ check("CHK-063",
           and p.upgrade_rule == "seg_count>=9" for p in up_centers),
       "A1：任何中枢 seg_count>=9 都升级 L4（单对象，去重后共 7 个）",
       f"upgraded={[(p.idx + 1, p.seg_count) for p in up_centers]}",
-      "REBASELINE A1-1.4-20261229 / PR1.5-1B-5：P44/P49/P58 与 P20/P4/P24 是同一中枢"
-      "被建两次，删除后 L4 10→7、总账 35→32")
+      "REBASELINE A1-1.4-20261229 / PR1.5-1B-6：P44/P49/P58 与 P20/P4/P24、P34 与 P5 "
+      "均为同一中枢被建两次，删除后 L4 10→7、总账 35→30")
 g4 = snap.cross_rung_violations
 check("CHK-064",
       len(g4) == 0,
@@ -445,18 +445,47 @@ check("CHK-068", not sub_bad,
       "REBASELINE PR1.5-1B-5：删除 P44/P49/P58 后 R7→4 R21→20 R27→24")
 spans_bad = [p.idx + 1 for p in counted if p.level_up and p.spans_rungs
              and p.spans_rungs != list(range(p.spans_rungs[0], p.spans_rungs[-1] + 1))]
-dedupe = {e["removed"]: e for e in snap.dedupe_events}
+dedupe = {e.get("removed"): e for e in snap.dedupe_events if e.get("removed")}
 check("CHK-069",
-      not spans_bad and set(dedupe) == {"P44", "P49", "P58"} and
-      dedupe["P44"]["kept"] == "P20" and dedupe["P44"]["reason"] == "duplicate_core_shift"
-      and dedupe["P44"]["core_removed"] == [127, 129]
-      and dedupe["P44"]["core_kept"] == [128, 130]
-      and dedupe["P44"]["same_zg_zd"] == [4007.19, 3997.67]
-      and len(counted) == 32,
-      "L4 spans 连续 + dedupe.removed 审计 + 账本 32（25 L3 + 7 L4）",
-      f"spans_bad={spans_bad} dedupe={sorted(dedupe)} counted={len(counted)} "
-      f"l3={sum(1 for p in counted if p.level == 'L3')}",
-      "REBASELINE PR1.5-1B-5：删除不得静默，必须留 dedupe.removed 事件")
+      not spans_bad and "P34" in dedupe and "P44" in dedupe and
+      dedupe["P34"]["kept"] == "P5"
+      and dedupe["P34"]["reason"] == "duplicate_core_shift+cross_level"
+      and dedupe["P34"]["core_removed"] == [34, 36]
+      and dedupe["P34"]["core_kept"] == [35, 37]
+      and dedupe["P34"]["same_zg_zd"] == [3838.47, 3813.33]
+      and len(counted) == 30,
+      "L4 spans 连续 + dedupe.removed(P34, kept=P5) + 账本 30（23 L3 + 7 L4）",
+      f"spans_bad={spans_bad} dedupe={sorted(k for k in dedupe if k)} "
+      f"counted={len(counted)} l3={sum(1 for p in counted if p.level == 'L3')}",
+      "REBASELINE PR1.5-1B-6-20261229：P34 为跨级重复（L3 伪装），删除后 31→30，"
+      "差额=P46（R29 自由段仅 seg180，181-184 已 owned by P26）")
+# ---- PR1.5-1B-6（P-1/P-2/P-3）：段级 R-COVER / G7 / 同签名扫描
+g7 = snap.l3_l4_overlap_violations
+check("CHK-070", len(g7) == 0 and not [p for p in pivs if p.sub_of_center is not None],
+      "G7：L3 与 L4 线段区间不相交，且 L3 不吸收 owned 段",
+      f"l3_l4_overlap_violations={len(g7)} {g7[:3]}",
+      "REBASELINE PR1.5-1B-6：L3 只在 free 段重建；sub_of_center 口径废弃，改 covered_by")
+cover_bad = []
+for r in rungs:
+    if not (0 <= len(r.covered_by) <= 2):
+        cover_bad.append((r.idx, "member_count", r.covered_by))
+    for cid in r.covered_by:
+        if cid not in l4_ids:
+            cover_bad.append((r.idx, "missing_l4", cid))
+        elif not any(getattr(all_segs[i], "owned_by", None) == cid
+                     for i in range(r.seg_start, min(r.seg_end, len(all_segs) - 1) + 1)):
+            cover_bad.append((r.idx, "no_owned_seg", cid))
+covered_rungs = [r.idx for r in rungs if r.center_count == 0 and r.covered_by]
+check("CHK-071", not cover_bad and len(covered_rungs) == 12,
+      "P-1：covered_by 只指向真实占用本段线段的 L4，覆盖 rung 12 条",
+      f"covered={covered_rungs} bad={cover_bad[:5]}",
+      "REBASELINE PR1.5-1B-6：不变量改为 center_count>=1 OR covered_by 非空 OR 边界")
+check("CHK-072", snap.signature_groups == [],
+      "P-3：按 (round(zg,2), round(zd,2)) 分组后无重复签名",
+      f"signature_groups_duplicated={len(snap.signature_groups)} "
+      f"{snap.signature_groups[:2]}",
+      "REBASELINE PR1.5-1B-6：同签名（同 level 或跨 level）必须全部复核")
+
 
 # ============================================================ 输出
 lines = []

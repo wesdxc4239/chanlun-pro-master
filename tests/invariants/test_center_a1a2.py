@@ -19,17 +19,18 @@ from chanstruct.divergence import BaseScorer
 from chanstruct.engine import ChanEngine
 from chanstruct.feed import CsvBarFeed
 from chanstruct.gates import StructureGateError
-from chanstruct.level_chain import (apply_center_layout, assert_no_same_level_overlap,
+from chanstruct.level_chain import (apply_center_layout, assert_no_l3_l4_overlap,
+                                    assert_no_same_level_overlap, l3_l4_overlaps,
                                     rung_center_problems, same_level_overlaps)
 from chanstruct.pivot import PivotBuilder, center_level
-from chanstruct.rung_centers import assign_owned, resolve_duplicates
+from chanstruct.rung_centers import apply_rung_diag, assign_owned, resolve_duplicates
 
 ROOT = Path(__file__).resolve().parents[2]
 
 UPGRADES = {4: 15, 5: 12, 7: 13, 20: 18, 23: 10, 24: 12, 26: 9}
-COUNTED = 32          # 7 升级 + 25 段内重建 L3
-L3_COUNT, L4_COUNT = 25, 7
-SUB_CENTERS = 10      # 落在升级中枢范围内、标记不计数
+COUNTED = 30          # 7 升级 + 23 段内重建 L3（P34/P46 均按 R-COVER 段级丢弃）
+L3_COUNT, L4_COUNT = 23, 7
+SUB_CENTERS = 0       # 1B-6 起 L3 不得落在 L4 内（G7），sub_of_center 恒为 None
 
 
 @lru_cache(maxsize=None)
@@ -61,24 +62,29 @@ def test_upgrades_stay_single_object():
     assert (round(p20.zg, 2), round(p20.zd, 2), round(p20.gg, 2), round(p20.dd, 2)) == \
         (4007.19, 3997.67, 4034.08, 3980.68)
     assert (p20.seg_start, p20.seg_end, p20.enter_seg) == (127, 144, 126)
-    # 被删对象不得再出现在账本里
-    assert not [x for x in eng.pivots.pivots if x.idx + 1 in (44, 49, 58)]
+    # 被删对象不得再出现在账本里（P34/P44/P46/P49/P58 编号空缺）
+    ids = {x.idx + 1 for x in eng.pivots.pivots}
+    assert not (ids & {34, 44, 46, 49, 58})
+    assert all(x.sub_of_center is None for x in eng.pivots.pivots)
 
 
 def test_dedupe_events_and_owned_by():
     """R-CORE/R-COVER：删除写审计事件；L4 吸收段 owned_by 唯一且不覆盖进入段。"""
     eng = _eng()
-    evs = {e["removed"]: e for e in eng.snapshot().dedupe_events}
-    assert set(evs) == {"P44", "P49", "P58"}
-    assert evs["P44"]["kept"] == "P20" and evs["P44"]["reason"] == "duplicate_core_shift"
-    assert evs["P44"]["core_removed"] == [127, 129]
-    assert evs["P44"]["core_kept"] == [128, 130]
-    assert evs["P44"]["same_zg_zd"] == [4007.19, 3997.67]
-    assert evs["P44"]["rule"] == "R-CORE/R-COVER"
-    assert evs["P49"]["kept"] == "P4" and evs["P58"]["kept"] == "P24"
-    # 审计日志里同样有事件，不得静默
+    evs = {e.get("removed") or e.get("legacy_id"): e for e in eng.snapshot().dedupe_events}
+    p34 = next(e for e in eng.snapshot().dedupe_events if e.get("removed") == "P34")
+    assert p34["kept"] == "P5" and p34["reason"] == "duplicate_core_shift+cross_level"
+    assert p34["core_removed"] == [34, 36] and p34["core_kept"] == [35, 37]
+    assert p34["same_zg_zd"] == [3838.47, 3813.33]
+    assert p34["rule"] == "R-CORE/R-COVER"
+    # 历史幻影 P44 仍被识别（保留 P20），不静默
+    p44 = next(e for e in eng.snapshot().dedupe_events if e.get("removed") == "P44")
+    assert p44["kept"] == "P20" and p44["reason"] == "duplicate_core_shift"
+    # P46 被 R-COVER 段级判定丢弃，留痕
+    assert any(e.get("legacy_id") == "P46" and e["event"] == "center.dropped"
+               for e in eng.snapshot().dedupe_events)
     codes = [e["code"] for e in eng.audit_events]
-    assert codes.count("dedupe.removed") == 3
+    assert codes.count("dedupe.removed") == 2 and codes.count("center.dropped") >= 1
     # owned_by 唯一，且等于该 L4 的吸收段数
     segs = eng.segments.segments
     for p in _counted(eng):
@@ -97,24 +103,32 @@ def test_dedupe_events_and_owned_by():
         owners[s.idx] = s.owned_by
 
 
-def test_g6_zero_and_sub_targets_exist():
+def test_g6_g7_zero_and_covered_by():
     eng = _eng()
+    snap = eng.snapshot()
     assert same_level_overlaps(eng.pivots.pivots) == []
-    assert eng.snapshot().same_level_overlap_violations == []
+    assert snap.same_level_overlap_violations == []
+    assert l3_l4_overlaps(eng.pivots.pivots, eng.segments.segments) == []
+    assert snap.l3_l4_overlap_violations == []
+    # P-3：同签名分组为 0
+    assert snap.signature_groups == []
     l4 = {p.idx + 1 for p in _counted(eng) if p.level_up}
-    for p in eng.pivots.pivots:
-        if p.sub_of_center is not None:
-            assert p.sub_of_center in l4
+    segs = eng.segments.segments
     for r in eng.rungs.rungs:
-        if r.sub_of_center is not None:
-            assert r.sub_of_center in l4
+        assert 0 <= len(r.covered_by) <= 2
+        assert set(r.covered_by) <= l4
+        for cid in r.covered_by:
+            assert any(segs[i].owned_by == cid
+                       for i in range(r.seg_start, r.seg_end + 1)), \
+                f"R{r.idx} 的 covered_by={cid} 在本段没有任何 owned 段"
+        assert r.sub_of_center is None
     for p in _counted(eng):
         if p.level_up:
             sp = p.spans_rungs
             assert sp == list(range(sp[0], sp[-1] + 1)), f"P{p.idx+1} spans 不连续"
 
 
-def test_g4_zero_and_sub_of_center():
+def test_g4_zero_and_no_sub_center():
     eng = _eng()
     assert eng.cross_rung_violations == []
     counted = _counted(eng)
@@ -124,13 +138,7 @@ def test_g4_zero_and_sub_of_center():
             continue
         assert any(r.seg_start <= p.seg_start and p.seg_end <= r.seg_end
                    for r in eng.rungs.rungs), f"P{p.idx+1} 核心+延伸未落在单一走势段"
-    # sub 中枢整段落在某个升级中枢范围内
-    ups = [p for p in counted if p.level_up]
-    for p in eng.pivots.pivots:
-        if p.sub_of_center is None:
-            continue
-        assert any(p.seg_start >= u.seg_start and p.seg_end <= u.seg_end for u in ups)
-        assert p.idx + 1 != p.sub_of_center
+    assert not [p for p in eng.pivots.pivots if p.sub_of_center is not None]
 
 
 def test_rung1_boundary_sample_start():
@@ -147,9 +155,17 @@ def test_rung1_boundary_sample_start():
 def test_rung_center_invariant():
     eng = _eng()
     for r in eng.rungs.rungs:
-        assert (r.center_count >= 1 or r.sub_of_center is not None
+        assert (r.center_count >= 1 or r.covered_by
                 or r.boundary in ("sample_start", "tentative_tail")), f"R{r.idx} 无中枢且无豁免"
     assert rung_center_problems(eng.rungs.rungs) == []
+    # 覆盖 rung：0 自有中枢且 covered_by 有 1..2 个成员
+    covered = [r for r in eng.rungs.rungs if r.center_count == 0 and r.covered_by]
+    assert len(covered) == 12
+    assert all(1 <= len(r.covered_by) <= 2 for r in covered)
+    r8 = next(r for r in eng.rungs.rungs if r.idx == 8)
+    assert r8.center_count == 0 and r8.covered_by == [4, 5]
+    r29 = next(r for r in eng.rungs.rungs if r.idx == 29)
+    assert r29.center_count == 0 and r29.covered_by == [26]
 
 
 def test_level_boundary_8_9_10():
@@ -173,19 +189,19 @@ def test_level_boundary_8_9_10():
 
 
 def test_rung_without_center_or_boundary_is_flagged():
-    """center_count=0 时：sub_of_center 或 sample_start/tentative_tail 才豁免。"""
-    rungs = [SimpleNamespace(idx=1, center_count=0, sub_of_center=None, boundary="sample_start"),
-             SimpleNamespace(idx=2, center_count=0, sub_of_center=None, boundary=None),
-             SimpleNamespace(idx=3, center_count=0, sub_of_center=4, boundary=None),
-             SimpleNamespace(idx=4, center_count=0, sub_of_center=None, boundary="tentative_tail"),
-             SimpleNamespace(idx=5, center_count=1, sub_of_center=None, boundary=None)]
+    """center_count=0 时：covered_by 非空或 sample_start/tentative_tail 才豁免。"""
+    rungs = [SimpleNamespace(idx=1, center_count=0, covered_by=[], boundary="sample_start"),
+             SimpleNamespace(idx=2, center_count=0, covered_by=[], boundary=None),
+             SimpleNamespace(idx=3, center_count=0, covered_by=[4], boundary=None),
+             SimpleNamespace(idx=4, center_count=0, covered_by=[], boundary="tentative_tail"),
+             SimpleNamespace(idx=5, center_count=1, covered_by=[], boundary=None)]
     assert rung_center_problems(rungs) == [2]
 
 
-# ---------------------------------------------------------------- 1B-5 合成用例
+# ---------------------------------------------------------------- 1B-6 合成用例
 def _mk_pivot(idx, s0, s1, enter, zg, zd, *, level_up=False, seg_count=None,
               direction="up"):
-    """合成中枢：吸附范围 = [s0, s1]（evidence.close_seg = s1，不含进入段）。"""
+    """合成中枢：吸收范围 = [s0, s1]（evidence.close_seg = s1，不含进入段）。"""
     return SimpleNamespace(
         idx=idx, seg_start=s0, seg_end=s1, enter_seg=enter, zg=zg, zd=zd,
         gg=zg, dd=zd, direction=direction, level="L4" if level_up else "L3",
@@ -197,13 +213,13 @@ def _mk_pivot(idx, s0, s1, enter, zg, zd, *, level_up=False, seg_count=None,
 
 def _mk_rung(idx, s0, s1, direction):
     return SimpleNamespace(idx=idx, seg_start=s0, seg_end=s1, direction=direction,
-                           sub_of_center=None, center_count=0, boundary=None,
-                           centerless_reason=None, boundary_overlap=None,
+                           sub_of_center=None, covered_by=[], center_count=0,
+                           boundary=None, centerless_reason=None, boundary_overlap=None,
                            evidence={}, tentative=False)
 
 
 def test_synthetic_duplicate_core_shift_single_l4():
-    """用例 1：seg127 包住 [3997.67, 4007.19] 的 9 段 rung → 只出 1 个 L4。"""
+    """用例 1：seg128 包住 [3997.67, 4007.19] 的 9 段 rung → 只出 1 个 L4。"""
     rung = _mk_rung(21, 126, 134, "up")
     a = _mk_pivot(43, 126, 134, 125, 4007.19, 3997.67, level_up=True, seg_count=9)
     b = _mk_pivot(19, 127, 144, 126, 4007.19, 3997.67, level_up=True, seg_count=18)
@@ -211,47 +227,81 @@ def test_synthetic_duplicate_core_shift_single_l4():
     assert [p.idx for p in kept] == [19]
     assert events[0]["removed"] == "P44" and events[0]["kept"] == "P20"
     assert events[0]["reason"] == "duplicate_core_shift"
-    assert events[0]["core_removed"] == [127, 129]
-    assert events[0]["core_kept"] == [128, 130]
 
 
 def test_synthetic_same_rung_double_core_single_center():
-    """用例 3：同一 rung 两个候选核心（一个被另一个吞掉）→ 只出 1 个。"""
+    """同一 rung 两个候选核心（一个被另一个吞掉）→ 只出 1 个。"""
     rung = _mk_rung(9, 40, 56, "up")
     a = _mk_pivot(5, 50, 62, 49, 3800.0, 3790.0, level_up=True, seg_count=13)
     b = _mk_pivot(7, 46, 62, 45, 3800.0, 3790.0, level_up=True, seg_count=17)
     kept, events = resolve_duplicates([a, b], [rung])
     assert len(kept) == 1 and events[0]["reason"] == "duplicate_owned_range"
-    assert events[0]["removed"] == "P6" and events[0]["kept"] == "P8"
-    # 两个不重叠的同级 L4 都保留
     c = _mk_pivot(9, 70, 78, 69, 3810.0, 3800.0, level_up=True, seg_count=9)
     kept2, events2 = resolve_duplicates([a, b, c], [rung])
     assert len(kept2) == 2 and len(events2) == 1
 
 
+def test_synthetic_p4_seven_seg_rung_split_by_two_l4():
+    """P-4：7 段 rung、前 3 个起点核心同区间、左右两个 L4 切分覆盖。
+
+    → 只保留与 rung 同向 enter 的 L4；rung covered_by=[左L4,右L4]、自有 L3=0。
+    再人为塞入与 L4 相交的 L3 → G7 FAIL。
+    """
+    rung = _mk_rung(5, 10, 16, "up")
+    # 同区间的两个候选：a 的核心首段就是 b 的进入段（P34/P44 型幻影）
+    a = _mk_pivot(0, 10, 13, 9, 100.0, 90.0, level_up=True, seg_count=9,
+                  direction="down")                                # enter 反向 → 该删
+    left = _mk_pivot(3, 11, 13, 10, 100.0, 90.0, level_up=True, seg_count=9,
+                     direction="up")                               # enter 同向 → 保留
+    # 左 L4 吃掉 11-13，右 L4 吃掉 14-16
+    right = _mk_pivot(4, 14, 16, 13, 200.0, 180.0, level_up=True, seg_count=9)
+    segs = [SimpleNamespace(idx=i, owned_by=None) for i in range(0, 20)]
+    assign_owned(segs, [left, right])
+    # free 段：10（11-13 被 left 占、14-16 被 right 占）→ 不足 3 根 → 自有 L3=0
+    assert [s.idx for s in segs if s.owned_by is None and 10 <= s.idx <= 16] == [10]
+    diag = {5: {"center_count": 0}}
+    apply_rung_diag([rung], diag, segs)
+    assert rung.center_count == 0
+    assert rung.covered_by == [4, 5]
+    assert rung_center_problems([rung]) == []
+    # 同区间两候选：与 rung 同向 enter 的 L4 才是合法对象（a 为幻影）
+    kept, events = resolve_duplicates([a, left], [rung])
+    assert [p.idx for p in kept] == [3]
+    assert events[0]["reason"] == "duplicate_core_shift"
+    # 人为塞入与 left 相交的 L3 → G7 FAIL
+    bad = _mk_pivot(9, 12, 15, 11, 100.0, 90.0)
+    v = l3_l4_overlaps([left, right, bad], segs)
+    assert v and v[0]["rule"] == "G7"
+    with pytest.raises(StructureGateError):
+        assert_no_l3_l4_overlap([left, right, bad], segs)
+    # 不相交的 L3 合法
+    ok = _mk_pivot(9, 5, 9, 4, 100.0, 90.0)
+    assert assert_no_l3_l4_overlap([left, right, ok], segs) == []
+
+
 def test_synthetic_l4_covers_two_rungs_zero_own_centers():
-    """用例 2：L4 覆盖 2 个 rung → 被覆盖 rung 0 自有中枢、标 sub_of_center。"""
+    """L4 覆盖 2 个 rung → 被覆盖 rung 0 自有中枢、covered_by 记录。"""
     rungs = [_mk_rung(1, 0, 10, "up"), _mk_rung(2, 11, 20, "down")]
     u = _mk_pivot(0, 2, 19, 1, 100.0, 90.0, level_up=True, seg_count=18)
+    segs = [SimpleNamespace(idx=i, owned_by=None) for i in range(0, 21)]
+    assign_owned(segs, [u])
     assert apply_center_layout([u], rungs) == []
-    assert [r.sub_of_center for r in rungs] == [1, 1]
-    for r in rungs:
-        r.center_count = 0                      # 被完全覆盖：段内重建不出中枢
+    apply_rung_diag(rungs, {1: {"center_count": 0}, 2: {"center_count": 0}}, segs)
+    assert [r.covered_by for r in rungs] == [[1], [1]]
     assert rung_center_problems(rungs) == []
 
 
 def test_synthetic_g6_same_level_overlap_fails():
-    """用例 4：人为塞两个同级相交 → G6 FAIL（阻断）；边界相接不算违规。"""
+    """G6：人为塞两个同级相交 → FAIL（阻断）；边界相接不算违规。"""
     a = _mk_pivot(0, 127, 144, 126, 4007.19, 3997.67, level_up=True, seg_count=18)
     b = _mk_pivot(1, 126, 134, 125, 4007.19, 3997.67, level_up=True, seg_count=9)
     v = same_level_overlaps([a, b])
     assert len(v) == 1 and v[0]["rule"] == "G6"
     with pytest.raises(StructureGateError):
         assert_no_same_level_overlap([a, b])
-    # 边界相接（a.e1 == c.s0 - 1，即 c.s0 = a.e1 + 1）允许
     c = _mk_pivot(2, 145, 160, 144, 4007.19, 3997.67, level_up=True, seg_count=16)
     assert assert_no_same_level_overlap([a, c]) == []
-    # 不同级别不算 G6（L3 vs L4 允许相邻/重叠，由 sub_of_center 归属）
+    # 跨级相交由 G7 管（见 test_synthetic_p4_seven_seg_rung_split_by_two_l4）
     d = _mk_pivot(3, 128, 140, 127, 4007.19, 3997.67, level_up=False)
     assert same_level_overlaps([a, d]) == []
 

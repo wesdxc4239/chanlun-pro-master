@@ -16,8 +16,9 @@ from .divergence import Divergence, DivergenceDetector
 from .fractal import FractalDetector, detect_fractals
 from .gates import AuditLog
 from .inclusion import InclusionProcessor, process_inclusion_batch
-from .level_chain import (apply_center_layout, assert_no_same_level_overlap,
-                         build_upper)
+from .level_chain import (apply_center_layout, assert_no_l3_l4_overlap,
+                          assert_no_same_level_overlap, build_upper,
+                          signature_groups)
 from .rung_centers import (DEDUPE_REMOVED, apply_rung_diag,
                            rebuild_centers_by_rung)
 from .macd import Macd
@@ -50,6 +51,8 @@ class ChanEngine:
         self.divergences: List[Divergence] = []
         self.cross_rung_violations: List[Dict[str, Any]] = []
         self.same_level_overlap_violations: List[Dict[str, Any]] = []
+        self.l3_l4_overlap_violations: List[Dict[str, Any]] = []
+        self.signature_groups: List[Dict[str, Any]] = []
         self.dedupe_events: List[Dict[str, Any]] = []
         self.rung_center_diag: Dict[int, Dict[str, Any]] = {}
         self.signals = SignalBuilder(self.cfg, symbol, self.cfg.level)
@@ -192,15 +195,22 @@ class ChanEngine:
         (self.pivots.pivots, self.rung_center_diag,
          self.dedupe_events) = rebuild_centers_by_rung(
             self.cfg, self.bars, segs, self.rungs.rungs, self.pivots.pivots)
-        # 审计只记一次：重复 snapshot 不得把同一删除事件写多遍。
-        seen = {(e.get("detail") or {}).get("removed")
-                for e in self.audit.events if e["code"] == DEDUPE_REMOVED}
+        # 审计只记一次：重复 snapshot 不得把同一事件写多遍。
+        seen = {(e.get("detail") or {}).get("audit_key")
+                for e in self.audit.events if e["code"] in (DEDUPE_REMOVED, "center.rebuilt",
+                                                            "center.dropped", "center.invalid")}
         for ev in self.dedupe_events:
-            if ev["removed"] in seen:
+            raw = (ev.get("event"), ev.get("removed") or ev.get("legacy_id"),
+                   tuple(ev.get("old_span") or ev.get("removed_core") or ()))
+            key = "|".join(str(x) for x in raw)
+            if key in seen:
                 continue
-            self.audit.record(DEDUPE_REMOVED, level="L4", object_id=ev["removed"],
-                              action="dedupe.removed", detail=ev)
-            seen.add(ev["removed"])
+            ev["audit_key"] = key
+            self.audit.record(ev["event"],
+                              level="L4" if ev.get("removed") else "L3",
+                              object_id=ev.get("removed") or ev.get("legacy_id"),
+                              action=ev["event"], detail=ev)
+            seen.add(key)
         # 中枢账本变了：走势段的 primary/cut 必须用最终中枢重算（切点本身不动）。
         self.rungs.rebuild(list(segs), self.pivots.pivots)
         # A1 + G4：回填中枢 spans_rungs / 走势段 sub_of_center，记录跨段违规（不挪切点）。
@@ -209,6 +219,11 @@ class ChanEngine:
         # G6（2026-12-29）：同级别中枢 [c0,c1] 不得相交（边界相接允许），违反即阻断。
         self.same_level_overlap_violations = assert_no_same_level_overlap(
             self.pivots.pivots, self.audit)
+        # G7（P-2）：L3 与 L4 线段区间不得相交，L3 不得吸收 owned 段，违反即阻断。
+        self.l3_l4_overlap_violations = assert_no_l3_l4_overlap(
+            self.pivots.pivots, segs, self.audit)
+        # P-3：同签名（ZG/ZD 相同）分组复核。
+        self.signature_groups = signature_groups(self.pivots.pivots)
         # 中枢账本已按段内重建：趋势/背驰必须用最终中枢重算，避免引用旧 id。
         # 三类点信号本轮不重发（属 PR2 信号层），只在报告里给影响。
         self.trends = decompose(self.pivots.pivots, self.pivots.segments,
@@ -236,6 +251,8 @@ class ChanEngine:
             upper=[u.to_dict() for u in upper],
             cross_rung_violations=list(self.cross_rung_violations),
             same_level_overlap_violations=list(self.same_level_overlap_violations),
+            l3_l4_overlap_violations=list(self.l3_l4_overlap_violations),
+            signature_groups=list(self.signature_groups),
             dedupe_events=list(self.dedupe_events),
             trends=[t.to_dict() for t in self.trends],
             divergences=[d.to_dict() for d in self.divergences],

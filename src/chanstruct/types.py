@@ -402,7 +402,9 @@ class Rung:
     confirmed_at: Optional[int] = None
     tentative: bool = True
     sub_of_center: Optional[int] = None
-    """被升级中枢跨过时记录该中枢编号（1 起）；None 表示不隶属于升级中枢。"""
+    """1B-6 起废弃：L3 不得落在 L4 内（G7），该字段恒为 None，仅保留 JSON 兼容。"""
+    covered_by: List[int] = field(default_factory=list)
+    """被哪些 L4 占用了本走势段内的线段（1..2 个编号，升序）。"""
     center_count: int = 0
     """本走势段内按段内重建得到的、计入账本的线段中枢数。"""
     boundary: Optional[str] = None
@@ -438,6 +440,7 @@ class Rung:
             "confirmed_at": self.confirmed_at,
             "tentative": self.tentative,
             "sub_of_center": self.sub_of_center,
+            "covered_by": list(self.covered_by),
             "center_count": self.center_count,
             "boundary": self.boundary,
             "centerless_reason": self.centerless_reason,
