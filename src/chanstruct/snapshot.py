@@ -51,6 +51,7 @@ class StructureSnapshot:
     signals_report: Dict[str, Any] = field(default_factory=dict)
     gaps: List[Dict[str, Any]] = field(default_factory=list)
     bars: List[Dict[str, Any]] = field(default_factory=list)
+    level_contract: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -90,6 +91,7 @@ class StructureSnapshot:
             "signals_report": self.signals_report,
             "gaps": self.gaps,
             "bars": self.bars,
+            "level_contract": self.level_contract,
         }
 
     def state_at(self, cursor: int) -> Dict[str, Any]:

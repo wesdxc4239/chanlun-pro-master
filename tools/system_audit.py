@@ -402,7 +402,10 @@ for f in src_dir.rglob("*.py"):
         if not txt.splitlines()[line - 1].lstrip().startswith("def "):
             call_sites.append(f"{f.name}:{line}")
 check("CHK-053", bool(call_sites), "生产链路调用 assert_level_contract（级别契约门）",
-      f"call_sites={call_sites}", "v9 级别断言只在 tests/test_divergence_v9.py 中调用，引擎/构建路径从不执行")
+      f"call_sites={call_sites}",
+      "2026-12-31 修复：新增 src/chanstruct/level_contract.py（笔 level=null / 中枢=构件+1 / "
+      "走势=所含最高中枢；走势段标签属 A8 只查合法性），在 engine.snapshot() 出口执行，"
+      "跨级不一致抛 ValueError；反例见 tests/invariants/test_level_contract.py")
 lc_src = (src_dir / "chanstruct" / "level_chain.py").read_text(encoding="utf-8")
 hard_ok = lc_src.count('"ok": True')
 check("CHK-054", hard_ok == 0, "不变量结果必须由实算得出",

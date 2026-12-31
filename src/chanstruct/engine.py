@@ -20,6 +20,7 @@ from .inclusion import InclusionProcessor, process_inclusion_batch
 from .level_chain import (apply_center_layout, assert_no_l3_l4_overlap,
                           assert_no_ref_owned_violation, assert_no_same_level_overlap,
                           build_upper, signature_groups)
+from .level_contract import assert_level_contract
 from .rung_centers import (DEDUPE_REMOVED, apply_rung_diag,
                            rebuild_centers_by_rung)
 from .macd import Macd
@@ -314,6 +315,9 @@ class ChanEngine:
                             if k != "signals"},
             gaps=gaps_out,
             bars=[b.to_dict() for b in self.bars],
+            level_contract=assert_level_contract(
+                list(self.bi.bis), segs, self.pivots.pivots,
+                self.rungs.rungs, self.trends),
         )
 
     # ---- 断点续算 ----
