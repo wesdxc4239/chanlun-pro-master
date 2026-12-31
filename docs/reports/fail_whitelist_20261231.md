@@ -10,8 +10,9 @@
 > **再更新（CHK-060 零宽中枢）**：`pivot.py:272` 改 `zg >= zd`，CHK-060 转 PASS，现为
 > **65 项 / 60 PASS / 5 FAIL**。
 > **再更新（CHK-053 级别契约门）**：新增 `src/chanstruct/level_contract.py` 并在 `engine.snapshot()`
-> 出口调用，CHK-053 转 PASS，现为 **65 项 / 61 PASS / 4 FAIL**，剩余 `CHK-052/054/056/057`；
-> 修复序第 3 项已关闭，下一项 CHK-054。
+> 出口调用，CHK-053 转 PASS，现为 **65 项 / 61 PASS / 4 FAIL**。
+> **再更新（CHK-054 不变量实算）**：`level_chain` 四条 invariants 改按实算（`'ok': True` 字面量 0 处），
+> CHK-054 转 PASS，现为 **65 项 / 62 PASS / 3 FAIL**，剩余 `CHK-052/056/057`；修复序第 4 项已关闭，下一项 CHK-052。
 
 ## 一、分类与修复顺序
 

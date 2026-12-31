@@ -261,7 +261,7 @@ def test_page_js_matches_python(snap):
     js_fn = m.group(0)
     sigs = [{"born_at": x["born_at"], "confirmed_at": x.get("confirmed_at"),
              "invalidated_at": x.get("invalidated_at"),
-             "expired_at": x.get("expired_at")} for x in snap.signals]
+             "expired_at": x.get("expired_at"), "state": x["state"]} for x in snap.signals]
     cursors = [8885, 8886, 8900, 8911, 8930, 8931, 14320, 15930, 3500]
     script = (js_fn + "\nconst SIG=" + json.dumps(sigs) +
               ";\nconst C=" + json.dumps(cursors) +

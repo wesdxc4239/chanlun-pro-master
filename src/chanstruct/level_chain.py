@@ -432,7 +432,9 @@ def build_level_chain(merged: Sequence[Any], bis: Sequence[Any],
     upper_segs = build_upper(rungs)
 
     ranks = [RANK[name] for name in LEVELS]
-    if ranks != list(range(len(LEVELS))):
+    rank_bad = ranks != list(range(len(LEVELS)))
+    rank_missing = sorted(set(range(len(LEVELS))) - set(ranks))
+    if rank_bad:
         raise LevelChainError(f"级别标签跳级：{list(zip(LEVELS, ranks))}")
     if bi_ctrs and "笔" != LEVELS[1]:
         raise LevelChainError("笔类中枢被标成非笔级别")
@@ -453,13 +455,13 @@ def build_level_chain(merged: Sequence[Any], bis: Sequence[Any],
         "k3": {"nodes": len(k3_nodes), "strict": strict_k3,
                "gap": len(k3_nodes) - strict_k3},
         "invariants": [
-            {"name": "一笔内部必有其 3K 类中枢", "ok": True,
-             "checked": len(bis), "missing": 0},
-            {"name": "一线段内部至少一个笔类中枢", "ok": True,
-             "checked": len(segments), "missing": 0},
-            {"name": "一走势段内部至少一个线段级中枢", "ok": True,
-             "checked": len(rungs), "missing": 0},
-            {"name": "级别 3K<笔<线段<走势段<高一级，不跳级", "ok": True,
-             "checked": len(LEVELS), "missing": 0},
+            {"name": "一笔内部必有其 3K 类中枢", "ok": not miss_k3,
+             "checked": len(bis), "missing": len(miss_k3)},
+            {"name": "一线段内部至少一个笔类中枢", "ok": not miss_seg,
+             "checked": len(segments), "missing": len(miss_seg)},
+            {"name": "一走势段内部至少一个线段级中枢", "ok": not miss_rung,
+             "checked": len(rungs), "missing": len(miss_rung)},
+            {"name": "级别 3K<笔<线段<走势段<高一级，不跳级", "ok": not rank_bad,
+             "checked": len(LEVELS), "missing": len(rank_missing)},
         ],
     }

@@ -156,6 +156,9 @@
   <h2 style="margin-top:12px">七之三、PAN（盘整背驰）tier=4 watch <em>A4b-②：P-B0..P-B4 全过才入账；永不产生一类点、emits_signal=false；优先级 TREND &gt; SECOND &gt; THIRD &gt; PAN 只登记不接线</em></h2>
   <div id="panBox"></div>
 
+  <h2>七之四、待确认（PENDING） <em>回抽走势段尚未确认：不并入 CONFIRMED、不参与失效观察，仍占 19 条三类点位置</em></h2>
+  <div id="pendingBox"></div>
+
   <h2>八、自查 <em>页面渲染数字必须与 JSON 一致；stateAt 三个游标与构建期快照逐字段比对</em></h2>
   <div id="selfCheck"></div>
   <div class="note" id="selfNote"></div>
@@ -182,6 +185,7 @@ function sigStateAt(x,c){
   ev.sort((a,b)=>a[0]-b[0]);
   let st='CANDIDATE';
   for(const [bar,lab] of ev) if(bar<=c) st=lab;
+  if(x.state==='PENDING'&&x.confirmed_at==null) st='PENDING';
   return st;
 }
 function layerStateAt(o,c){
@@ -209,7 +213,7 @@ function stateAt(c){
     closed:pv.filter(p=>pivotStateAt(p,c)==='CLOSED').length,
     forming:pv.filter(p=>pivotStateAt(p,c)==='FORMING').length};
   const sg=D.signals.filter(x=>sigStateAt(x,c)!==null);
-  const dist={CANDIDATE:0,CONFIRMED:0,INVALIDATED:0,EXPIRED:0};
+  const dist={CANDIDATE:0,CONFIRMED:0,INVALIDATED:0,EXPIRED:0,PENDING:0};
   sg.forEach(x=>{dist[sigStateAt(x,c)]++;});
   out.signal={visible:sg.length,...dist};
   return out;
@@ -255,14 +259,14 @@ function renderState(){
   const vis=D.signals.filter(x=>sigStateAt(x,c)!==null);
   const c1=vis.filter(x=>x.cls===1), c3=vis.filter(x=>x.cls===3);
   const dist=list=>list.reduce((a,x)=>{const k=sigStateAt(x,c);a[k]=(a[k]||0)+1;return a;},
-    {CANDIDATE:0,CONFIRMED:0,INVALIDATED:0,EXPIRED:0});
+    {CANDIDATE:0,CONFIRMED:0,INVALIDATED:0,EXPIRED:0,PENDING:0});
   const d3=dist(c3), d1=dist(c1);
   const boxes=[
     ['笔', st.bi.visible, `confirmed ${st.bi.confirmed} · forming ${st.bi.forming} · 未确认 ${st.bi.unconfirmed}`],
     ['线段', st.seg.visible, `confirmed ${st.seg.confirmed} · forming ${st.seg.forming} · 未确认 ${st.seg.unconfirmed}`],
     ['走势段', st.rung.visible, `confirmed ${st.rung.confirmed} · forming ${st.rung.forming}`],
     ['中枢', st.pivot.visible, `closed ${st.pivot.closed} · forming ${st.pivot.forming}`],
-    ['三类点', c3.length, `CAND ${d3.CANDIDATE} · CONF ${d3.CONFIRMED} · INV ${d3.INVALIDATED}`],
+    ['三类点', c3.length, `CAND ${d3.CANDIDATE} · CONF ${d3.CONFIRMED} · INV ${d3.INVALIDATED} · PEND ${d3.PENDING}`],
     ['一类点', c1.length, c1.length?c1.map(x=>`${x.kind} ${sigStateAt(x,c)}${x.invalidated_at!=null?` @${x.invalidated_at}`:''}`).join(' · '):'未出现']
   ];
   $('#stateBoxes').innerHTML = boxes.map(([k,v,n])=>`<div class="box">
@@ -664,6 +668,20 @@ function renderPan(){
     · pan_branch_verified=<b>${P.branch_verified===true?'true':'false'}</b>（K2 未经真实样本验证）</div>`+
     `<div class="note">pan_types <b>${P.pan_types}</b> = accepted_pan <b>${P.accepted_pan}</b> + 拒 <b>${P.pan_types-P.accepted_pan}</b>（G22 违规 ${P.g22}）· 原因码：${reasons}</div>`+tbl;
 }
+function renderPending(){
+  const P=D.pending||[];
+  const tbl = P.length ? `<table><thead><tr><th>点</th><th>kind</th><th>级</th><th>向</th>
+      <th>锚点 bar</th><th>价</th><th>position/struct</th><th>confirmed</th><th>terminal</th><th>emit</th></tr></thead><tbody>`+
+      P.map(x=>`<tr><td class="mono">P${x.pivot??'—'}</td><td class="mono">${esc(x.kind)}</td>
+        <td><span class="tag ${x.lv}">${x.lv}</span></td><td>${x.dir==='up'?'↑':'↓'}</td>
+        <td class="mono">${x.bar}</td><td class="mono">${fmt(x.price)}</td>
+        <td class="mono">${x.position_bar}</td><td class="mono">${x.confirmed_at??'—'}</td>
+        <td class="mono">${x.terminal_bar??'—'}</td><td class="mono">${x.emit?'true':'false'}</td></tr>`).join('')+`</tbody></table>`
+    : '<div class="note">无 PENDING 点。</div>';
+  $('#pendingBox').innerHTML=`<div class="note">PENDING <b>${P.length}</b> 条：
+    ${P.map(x=>`P${x.pivot??'—'} ${esc(x.kind)}@${fmt(x.price)}`).join(' · ')||'—'}
+    （统计口径：state_distribution 单列 PENDING；不并入 CONFIRMED，也不计失效终态）</div>`+tbl;
+}
 function renderSignals(){
   $('#sigTable').innerHTML=`<table><thead><tr><th>类</th><th>kind</th><th>级</th><th>向</th><th>价</th>
     <th>position_bar</th><th>struct_verdict_bar</th><th>terminal_bar</th><th>born_at</th><th>confirmed_at</th><th>invalidated_at</th><th>state</th><th>emit</th></tr></thead><tbody>`+
@@ -816,7 +834,7 @@ renderHead(); renderCounts(); renderLegend(); renderFoot();
 chart = makeChart($('#mainChart'));
 chart.setWindow(D.window[0],D.window[1]);
 chart.resize();
-renderSegTable(); renderPivots(); renderTrends(); renderDiv(); renderSigEvidence(); renderSignals(); renderRejects(); renderPan();
+renderSegTable(); renderPivots(); renderTrends(); renderDiv(); renderSigEvidence(); renderSignals(); renderRejects(); renderPan(); renderPending();
 bind();
 renderState();
 selfCheck();

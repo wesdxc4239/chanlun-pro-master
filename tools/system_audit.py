@@ -410,7 +410,8 @@ lc_src = (src_dir / "chanstruct" / "level_chain.py").read_text(encoding="utf-8")
 hard_ok = lc_src.count('"ok": True')
 check("CHK-054", hard_ok == 0, "不变量结果必须由实算得出",
       f"level_chain 硬编码 'ok': True 次数={hard_ok}",
-      "build_level_chain 返回的 invariants 全部写死 ok=True；校验失败的 raise 与返回值无关")
+      "2026-12-31 修复：四条 invariants 改为按实算填 ok/missing（本样本 "
+      "checked=1535/203/32/5，missing 全 0）；level_chain 算法未动（A1 仅审计）")
 demo_builder = list(REPO.rglob("build_demo.py"))
 check("CHK-055", bool(demo_builder), "仓库内含 demo 构建脚本（build_demo.py）",
       f"found={[str(p.relative_to(REPO)) for p in demo_builder]}",

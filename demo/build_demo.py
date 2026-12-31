@@ -73,6 +73,8 @@ def sig_state_at(x: Dict[str, Any], cursor: int) -> Optional[str]:
     for bar, lab in events:
         if bar <= cursor:
             st = lab
+    if x.get("state") == "PENDING" and x.get("confirmed_at") is None:
+        st = "PENDING"
     return st
 
 
@@ -111,7 +113,8 @@ def state_at(cursor: int, layers: Dict[str, List[Dict[str, Any]]],
                     "closed": sum(1 for p in pv if pivot_state_at(p, cursor) == "CLOSED"),
                     "forming": sum(1 for p in pv if pivot_state_at(p, cursor) == "FORMING")}
     sg = [x for x in signals if sig_state_at(x, cursor) is not None]
-    dist: Dict[str, int] = {"CANDIDATE": 0, "CONFIRMED": 0, "INVALIDATED": 0, "EXPIRED": 0}
+    dist: Dict[str, int] = {"CANDIDATE": 0, "CONFIRMED": 0, "INVALIDATED": 0,
+                            "EXPIRED": 0, "PENDING": 0}
     for x in sg:
         dist[sig_state_at(x, cursor)] += 1
     out["signal"] = {"visible": len(sg), **dist}
@@ -262,6 +265,7 @@ def main() -> None:
                           "b_window", "c_window", "window_trim")})
 
     sig_rows = [{"kind": x["kind"], "cls": x["class"], "lv": x["level"],
+                 "pivot": (x.get("source") or {}).get("pivot_id"),
                  "dir": x["direction"], "price": round(float(x["price"]), 2),
                  "bar": x["bar"], "position_bar": x["position_bar"],
                  "struct_verdict_bar": x["struct_verdict_bar"],
@@ -361,6 +365,7 @@ def main() -> None:
         "trend_L4": sum(1 for t in trend_rows if t["kind"] == "trend" and t["lv"] == "L4"),
         "divs": len(div_rows), "div_trend": sum(1 for d in div_rows if d["kind"] == "TREND"),
         "signals": len(sig_rows), "c1": sum(1 for x in sig_rows if x["cls"] == 1),
+        "sig_pending": sum(1 for x in sig_rows if x["state"] == "PENDING"),
         "c2": sum(1 for x in sig_rows if x["cls"] == 2),
         "c3": sum(1 for x in sig_rows if x["cls"] == 3),
         "sig_confirmed": sum(1 for x in sig_rows if x["state"] == "CONFIRMED"),
@@ -422,6 +427,7 @@ def main() -> None:
         "trends": trend_rows,
         "divergences": div_rows,
         "signals": sig_rows,
+        "pending": [x for x in sig_rows if x["state"] == "PENDING"],
         "pan": {"rows": pan_rows, "by_reason": pan_by_reason,
                 "branch_status": funnel.get("pan_branch_status"),
                 "branch_verified": funnel.get("pan_branch_verified"),
