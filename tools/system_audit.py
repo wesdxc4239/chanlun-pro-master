@@ -90,8 +90,8 @@ check("CHK-001", snap.config_hash == demo["meta"]["config_hash"],
       "引擎 config_hash == demo.meta.config_hash", f"{snap.config_hash} vs {demo['meta']['config_hash']}",
       "同一 ChanConfig 默认值；config_hash 未带口径版本号")
 check("CHK-002",
-      len(snap.bis) == 1466 and len(all_segs) == 155 and len(pivs) == 26 and len(rungs) == 17,
-      "bis=1466 segs=155 pivots=26 rungs=17",
+      len(snap.bis) == 1536 and len(all_segs) == 204 and len(pivs) == 30 and len(rungs) == 32,
+      "bis=1536 segs=204 pivots=30 rungs=32（Q-01 唯一基线，2026-12-31）",
       f"bis={len(snap.bis)} segs={len(all_segs)} pivots={len(pivs)} rungs={len(rungs)}")
 ok_piv = len(DP) == len(pivs) and all(
     abs(DP[i]["zg"] - pivs[i].zg) < 0.011 and abs(DP[i]["zd"] - pivs[i].zd) < 0.011

@@ -28,15 +28,16 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 
 # 1) 结构基准
-.\.venv\Scripts\python.exe -m pytest tests -q            # 89 passed
+.\.venv\Scripts\python.exe -m pytest tests -q            # 330 passed / 4 既有红（rebaseline_20261228.md）
 
 # 2) 结构度量（不产图）
 .\.venv\Scripts\python.exe _work\struct_metrics.py
 
 # 3) 生成对账图
 .\.venv\Scripts\python.exe _work\make_struct_report.py
-#   期望 stderr/stdout: stats {'bis': 1466, 'segs': 155, 'rungs': 17, 'uppers': 2,
-#                              'seg_centers': 26, 'rung_centers': 15, 'lead_segs': 18, ...}
+#   期望 stderr/stdout: stats {'bis': 1536, 'segs': 204, 'rungs': 32, 'uppers': 2,
+#                              'seg_centers': 30, 'rung_centers': 25, 'lead_segs': 0,
+#                              'seg_confirmed': 203, 'rung_confirmed': 31, ...}
 
 # 4) 看图
 .\.venv\Scripts\python.exe -m http.server 8765 --directory out
@@ -51,22 +52,29 @@ python -m venv .venv
 
 ## 3. 结构输出基线（用于核对是否复现一致）
 
+**现行唯一基线（Q-01，2026-12-31 发起人签署）**：16320 根 / 1536 笔（1535 确认）/
+204 线段（203 确认）/ 32 走势段 / 30 中枢 / 19 走势类型，`structure_hash=3b23b1625e59bdef`，
+`pen_mode=new`，对应提交 `fix/struct-audit-20261226 @ dc85b20`。
+2026-12-15 的 `1466/155/17/26` 已随 Q-01 退役，只作历史记录（见第 4 节），不得再当核对基准。
+
 | 层 | 数量 | 备注 |
 |---|---|---|
-| 笔 | 1466 | 含末笔进行中（已确认 1465） |
-| 线段 | 155 | 154 确认 + 1 tentative；断点 9、同向相邻 7（已知缺陷 D1） |
-| 线段中枢 | 26 | `PivotBuilder` 口径 |
-| 走势段 | 17 | 首段从线段 #19 起，前 18 条线段为引导段 |
-| 走势段中枢 | 15 | `level_chain` 三元素口径（口径待裁定 A1/A5） |
-| 高一级走势段 | 2 | 1 确认（bar 2218→3966）+ 1 tentative（bar 3966→8904），覆盖止于 bar 8904（D2） |
+| 笔 | 1536 | 含末笔进行中（已确认 1535） |
+| 线段 | 204 | 203 确认 + 1 tentative；断点 0、同向相邻 0（A2/D1 已关闭） |
+| 线段中枢 | 30 | `PivotBuilder` 主账本（23 L3 + 7 L4，A8：级别 = 构件 + 1） |
+| 走势段 | 32 | 首段从线段 #1 起，引导段 0 |
+| 走势段中枢 | 25 | `level_chain` 滑窗**审计值**（A1：不作主口径；无已验收主账本） |
+| 高一级走势段 | 2 | 1 确认（bar 21→11586）+ 1 tentative（bar 11586→16052） |
+| 走势类型 | 19 | 趋势 10 + 盘整 9（R-TREND / R-TURN） |
 
-抽样端点（人工核对用）：
+抽样端点（人工核对用，2026-12-31 实测）：
 
 | 走势段 | 方向 | 起 | 止 | 起始价 | 结束价 | K线数 |
 |---|---|---|---|---|---|---|
-| #1 | down | 2025-09-12 10:29 | 2025-09-16 10:59 | 3892.74 | 3838.65 | 511 |
-| #15 | down | 2025-10-30 09:55 起（bar 8904） | bar 13671 | — | — | 4768 |
-| #17 | down | 2025-12-01 13:32 | 2025-12-11 13:32 | 3897.12 | 3868.31 | 1921 |
+| #1 | up | 2025-09-01 09:52 | 2025-09-02 09:47 | 3853.66 | 3885.31 | 236 |
+| #15 | up | 2025-10-17 14:53 | 2025-10-21 14:29 | 3835.36 | 3919.32 | 457 |
+| #17 | up | 2025-10-23 10:26 | 2025-10-30 10:35 | 3877.53 | 4025.70 | 1210 |
+| #32（末段 tentative） | down | 2025-12-09 10:04 | 2025-12-10 14:33 | 3923.90 | 3906.12 | 420 |
 
 ---
 
