@@ -280,6 +280,8 @@ class ChanEngine:
             config_hash=self.cfg.hash,
             bar_count=len(self.bars),
             last_dt=self.bars[-1].dt.isoformat() if self.bars else None,
+            cursor=len(self.bars) - 1,
+            as_of=self.bars[-1].dt.isoformat() if self.bars else None,
             merged=[m.to_dict() for m in self.inclusion.merged],
             fractals=[f.to_dict() for f in self.fractals.fractals],
             bis=bis_out,

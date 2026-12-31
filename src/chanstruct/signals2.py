@@ -288,6 +288,19 @@ def third_class(pivots: Sequence[Pivot], segs: Sequence[Segment],
             rows.append(row)
             continue
         anchor = info["anchor"]
+        # 确认时点不得早于「回抽次级别走势」的确认 bar：取封口段所在走势段的 confirmed_at
+        # 与源段 c1 的较大者；走势段尚未确认 → 该点记 PENDING（不并入 CONFIRMED）。
+        conf = int(info["pullback_confirmed_at"])
+        seal_idx = info.get("seal_seg", tp.get("seg"))
+        pending = False
+        if seal_idx is not None:
+            for r in rungs:
+                if r.seg_start <= seal_idx <= r.seg_end:
+                    if r.confirmed_at is None:
+                        pending = True
+                    else:
+                        conf = max(conf, int(r.confirmed_at))
+                    break
         rec = {
             "kind": kind,
             "class": 3,
@@ -306,10 +319,16 @@ def third_class(pivots: Sequence[Pivot], segs: Sequence[Segment],
                        "edge": edge,
                        "gap": round(info["gap"], 4),
                        "marginal": info.get("marginal", False),
-                       "confirmed_at": int(info["pullback_confirmed_at"])},
+                       "confirmed_at": None if pending else conf},
         }
-        rec = _finalize(rec, bars, anchor["bar"], int(info["pullback_confirmed_at"]),
-                        bullish, edge)
+        if pending:
+            # P47/P28 型：回抽走势段尚未确认 → PENDING，不并入 CONFIRMED（成员仍占 19 条）
+            rec.update({"position_bar": int(anchor["bar"]), "born_at": int(anchor["bar"]),
+                        "struct_verdict_bar": int(anchor["bar"]),
+                        "confirmed_at": None, "invalidated_at": None,
+                        "expired_at": None, "terminal_bar": None, "state": "PENDING"})
+        else:
+            rec = _finalize(rec, bars, anchor["bar"], conf, bullish, edge)
         keep.append(rec)
         row["signal"] = {"kind": rec["kind"], "bar": rec["bar"],
                          "price": rec["price"], "state": rec["state"]}
@@ -503,9 +522,17 @@ def assert_four_fields(signals: Sequence[Dict[str, Any]]) -> Dict[str, List[Dict
                           "position_bar": pos, "born_at": born,
                           "struct_verdict_bar": svb})
         if conf is None or src_conf is None or conf != src_conf:
-            bad_b.append({"kind": x["kind"], "bar": x["bar"], "rule": "G19-b",
-                          "field": "confirmed_at!=源段 c1", "confirmed_at": conf,
-                          "source_confirmed_at": src_conf})
+            if x.get("state") != "PENDING":
+                bad_b.append({"kind": x["kind"], "bar": x["bar"], "rule": "G19-b",
+                              "field": "confirmed_at!=源段 c1", "confirmed_at": conf,
+                              "source_confirmed_at": src_conf})
+        if x.get("state") == "PENDING":
+            # P47/P28 型：回抽走势段未确认 → 四字段只填定位三项，确认/终态留空
+            if conf is not None or term is not None:
+                bad_b.append({"kind": x["kind"], "bar": x["bar"], "rule": "G19-b",
+                              "field": "PENDING 必须 confirmed_at/terminal_bar 为空",
+                              "confirmed_at": conf, "terminal_bar": term})
+            continue
         if conf is None or term is None or not (born <= conf <= term):
             bad_b.append({"kind": x["kind"], "bar": x["bar"], "rule": "G19-b",
                           "field": "born<=confirmed<=terminal_bar", "born_at": born,
@@ -613,7 +640,7 @@ def assert_strict_invalidation(signals: Sequence[Dict[str, Any]],
     if bars is not None:
         last = len(bars) - 1
         for x in signals:
-            if x.get("class") != 3:
+            if x.get("class") != 3 or x.get("state") == "PENDING":
                 continue
             bullish = x["kind"] == "buy3"
             edge = float(x["source"]["edge"])

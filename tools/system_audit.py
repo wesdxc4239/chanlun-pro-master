@@ -359,10 +359,24 @@ check("CHK-050", {"state", "invalidated_at"} <= sig_fields,
       "信号对象含 state / invalidated_at / 失效价",
       f"signal fields={sorted(sig_fields)}",
       "Signal 只有 kind/price/bar/confidence/evidence；无状态机")
-check("CHK-051", "as_of" in snap.to_dict() or "cursor" in snap.to_dict(),
-      "系统快照/API 提供 as_of/cursor 时点快照",
-      f"snapshot keys={list(snap.to_dict().keys())}",
-      "Engine 只有 rebuild 全量快照；无 stateAt(cursor)；回放只能外包，demo 自写 conclusionAt 导致泄漏未来")
+_sd0 = snap.to_dict()
+_future_guard = False
+try:
+    snap.state_at(snap.cursor + 1)
+except ValueError:
+    _future_guard = True
+_view0 = snap.state_at(snap.cursor)
+check("CHK-051", {"as_of", "cursor"} <= set(_sd0)
+      and _sd0["cursor"] == _sd0["bar_count"] - 1
+      and _sd0["as_of"] == _sd0["last_dt"]
+      and _future_guard
+      and _view0["cursor"] == _sd0["cursor"]
+      and len(_view0["signals"]) == len(snap.signals),
+      "快照带 as_of/cursor，state_at(cursor) 时点回放不泄漏未来",
+      f"cursor={_sd0['cursor']} as_of={_sd0['as_of']} future_guard={_future_guard} "
+      f"signals@cursor={len(_view0['signals'])}/{len(snap.signals)}",
+      "CHK-051 修复（2026-12-31）：引擎自带 stateAt；cursor 越界抛 ValueError；"
+      "回放对象按 start/end/born/confirmed 与四字段事件截断，结论时点由快照给出")
 
 # state_dict / load_state
 sd = eng.state_dict()

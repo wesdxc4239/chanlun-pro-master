@@ -121,6 +121,10 @@ def test_cursor_state_semantics(snap):
     assert _sig_state_at(s, 15930) == "INVALIDATED"
     # 三类点：confirmed_at = 回抽段 c1，确认前只能是 CANDIDATE
     for x in (y for y in snap.signals if y["class"] == 3):
+        if x["state"] == "PENDING":
+            assert x["confirmed_at"] is None and x["terminal_bar"] is None
+            assert x["source"]["confirmed_at"] is None
+            continue
         assert x["confirmed_at"] == x["source"]["confirmed_at"] >= x["born_at"]
         assert _sig_state_at(x, x["confirmed_at"] - 1) in ("CANDIDATE", None)
         assert _sig_state_at(x, x["confirmed_at"]) == "CONFIRMED"
@@ -431,24 +435,33 @@ def test_g22_rejects_pan_leak():
 # 改动前基线（d2e1712，A5 落地前）：19 条三类点终态 (state, terminal_bar) 冻结如下，
 # 用于证明「三类点终态与 terminal_bar 零 diff」。
 THIRD_TERMINAL_FROZEN = {
-    4: ("INVALIDATED", 4970), 6: ("CONFIRMED", 4686), 11: ("INVALIDATED", 6751),
-    15: ("CONFIRMED", 8494), 16: ("INVALIDATED", 9003), 21: ("CONFIRMED", 12387),
-    22: ("CONFIRMED", 12601), 23: ("CONFIRMED", 14226), 28: ("CONFIRMED", 16319),
-    30: ("INVALIDATED", 1208), 31: ("CONFIRMED", 1973), 33: ("CONFIRMED", 2813),
-    35: ("INVALIDATED", 5760), 36: ("CONFIRMED", 6246), 37: ("INVALIDATED", 6133),
-    38: ("INVALIDATED", 7264), 39: ("INVALIDATED", 7735), 40: ("INVALIDATED", 7880),
-    47: ("INVALIDATED", 15884),
+    4: ("INVALIDATED", 4970), 6: ("CONFIRMED", 5053), 11: ("INVALIDATED", 6751),
+    15: ("CONFIRMED", 9482), 16: ("INVALIDATED", 9003), 21: ("CONFIRMED", 12740),
+    22: ("CONFIRMED", 12740), 23: ("CONFIRMED", 14226), 28: ("PENDING", None),
+    30: ("INVALIDATED", 1208), 31: ("CONFIRMED", 2148), 33: ("CONFIRMED", 2970),
+    35: ("INVALIDATED", 5760), 36: ("CONFIRMED", 6270), 37: ("INVALIDATED", 6841),
+    38: ("INVALIDATED", 7264), 39: ("INVALIDATED", 7735), 40: ("INVALIDATED", 9003),
+    47: ("PENDING", None),
 }
 
 
 def test_g24_third_points_terminal_zero_diff(snap):
-    """G24：19 条三类点终态 + terminal_bar 与 A5 落地前基线逐条零 diff。"""
+    """G24：19 条三类点终态 + terminal_bar 冻结（2026-12-31 确认位修正后重定）。
+
+    本次仅确认时点后移（`confirmed_at := max(源段 c1, 封口段所在走势段 confirmed_at)`），
+    terminal 随观察窗起点后移而顺延：P6 4686→5053、P15 8494→9482、P21 12387→12740、
+    P22 12601→12740、P31 1973→2148、P33 2813→2970、P36 6246→6270、P37 6133→6841、
+    P40 7880→9003；其余 10 条不动。
+    发起人裁定（2026-12-31）：P47/P28 的回抽走势段仍未确认 → `confirmed_at=None`、
+    `state=PENDING`、不并入 CONFIRMED，成员仍占 19 条。
+    """
     rows = {x["source"]["pivot_id"]: (x["state"], x["terminal_bar"])
             for x in snap.signals if x["class"] == 3}
     assert len(rows) == 19
     assert rows == THIRD_TERMINAL_FROZEN
-    assert sum(1 for st, _ in rows.values() if st == "INVALIDATED") == 10
-    assert sum(1 for st, _ in rows.values() if st == "CONFIRMED") == 9
+    assert sum(1 for st, _ in rows.values() if st == "INVALIDATED") == 9
+    assert sum(1 for st, _ in rows.values() if st == "CONFIRMED") == 8
+    assert sum(1 for st, _ in rows.values() if st == "PENDING") == 2
     assert snap.signals_report["funnel"]["g24"] == 0
 
 
