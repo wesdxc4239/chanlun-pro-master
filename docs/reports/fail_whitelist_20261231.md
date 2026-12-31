@@ -12,7 +12,10 @@
 > **再更新（CHK-053 级别契约门）**：新增 `src/chanstruct/level_contract.py` 并在 `engine.snapshot()`
 > 出口调用，CHK-053 转 PASS，现为 **65 项 / 61 PASS / 4 FAIL**。
 > **再更新（CHK-054 不变量实算）**：`level_chain` 四条 invariants 改按实算（`'ok': True` 字面量 0 处），
-> CHK-054 转 PASS，现为 **65 项 / 62 PASS / 3 FAIL**，剩余 `CHK-052/056/057`；修复序第 4 项已关闭，下一项 CHK-052。
+> CHK-054 转 PASS，现为 **65 项 / 62 PASS / 3 FAIL**。
+> **再更新（CHK-052 load_state 快照恢复）**：`load_state` 直接消费 `state['snapshot']`，不逐根 update；
+> CHK-052 转 PASS，现为 **65 项 / 63 PASS / 2 FAIL**，剩余 `CHK-056`（不适用）+ `CHK-057`；
+> 修复序第 5 项已关闭，下一项 CHK-057。
 
 ## 一、分类与修复顺序
 

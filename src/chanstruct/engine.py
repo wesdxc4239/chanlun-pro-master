@@ -42,6 +42,7 @@ class ChanEngine:
         self.symbol = symbol
         self.sink = sink
         self.bars: List[Bar] = []
+        self._restored_snapshot: Optional[Dict[str, Any]] = None
         self.macd = Macd(self.cfg.macd_fast, self.cfg.macd_slow, self.cfg.macd_signal)
         self.audit = AuditLog()
         self.inclusion = InclusionProcessor(self.cfg)
@@ -72,6 +73,13 @@ class ChanEngine:
 
     # ---- 增量 ----
     def update(self, bar: Bar) -> List[Signal]:
+        if self._restored_snapshot is not None:
+            # 恢复态后又来新 bar：一次性物化（重放已有 bars），再走增量，保证等价。
+            bars = list(self.bars)
+            self._restored_snapshot = None
+            self.__init__(self.cfg, self.symbol, self.sink)
+            for b in bars:
+                self.update(b)
         bar.index = len(self.bars)
         self.bars.append(bar)
         self.macd.update(bar)
@@ -172,6 +180,9 @@ class ChanEngine:
 
     # ---- 快照 ----
     def snapshot(self, include_tentative: Optional[bool] = None) -> StructureSnapshot:
+        if self._restored_snapshot is not None:
+            # 恢复态：直接还原快照，不重放、不重算（CHK-052）
+            return self._snapshot_from_dict(self._restored_snapshot)
         include_tentative = self.cfg.emit_tentative_structures if include_tentative is None else include_tentative
         # 快照前用完整笔序列重算线段链（幂等）：消除流式提前锁定造成的“一段内含多段”。
         self._finalize_structure()
@@ -321,6 +332,13 @@ class ChanEngine:
         )
 
     # ---- 断点续算 ----
+    @staticmethod
+    def _snapshot_from_dict(d: Dict[str, Any]) -> StructureSnapshot:
+        from dataclasses import fields as _fields
+
+        names = {f.name for f in _fields(StructureSnapshot)}
+        return StructureSnapshot(**{k: v for k, v in d.items() if k in names})
+
     def state_dict(self) -> Dict[str, Any]:
         return {
             "config": self.cfg.to_dict(),
@@ -332,22 +350,38 @@ class ChanEngine:
 
     @classmethod
     def load_state(cls, state: Dict[str, Any], sink=None) -> "ChanEngine":
+        """从 `state['snapshot']` 直接恢复，不逐根 `update` 重放 bars（CHK-052）。
+
+        等价性：`snapshot()` 原样返回该快照（账本/四字段/信号逐键一致）；
+        若恢复后还要继续喂新 bar，`update()` 会先物化（重放已存 bars）再增量，语义不变。
+        缺 `snapshot` 直接报错，不静默回退到逐根重放。
+        """
         from .feed import parse_dt
 
+        if "snapshot" not in state:
+            raise ValueError("load_state 需要 state['snapshot']（不允许静默重放全量 bars）")
+        snap = state["snapshot"]
+        if not isinstance(snap, dict):
+            raise ValueError("load_state 需要 state['snapshot']（不允许静默重放全量 bars）")
         engine = cls(ChanConfig.from_dict(state["config"]), state.get("symbol", ""), sink)
-        for row in state["bars"]:
-            engine.update(
-                Bar(
-                    dt=parse_dt(row["dt"]),
-                    open=row["open"],
-                    high=row["high"],
-                    low=row["low"],
-                    close=row["close"],
-                    volume=row.get("volume", 0.0),
-                    symbol=row.get("symbol", ""),
-                    freq=row.get("freq", "1m"),
-                )
+        bars: List[Bar] = []
+        for i, row in enumerate(state["bars"]):
+            bar = Bar(
+                dt=parse_dt(row["dt"]),
+                open=row["open"],
+                high=row["high"],
+                low=row["low"],
+                close=row["close"],
+                volume=row.get("volume", 0.0),
+                symbol=row.get("symbol", ""),
+                freq=row.get("freq", "1m"),
             )
+            bar.index = i
+            bars.append(bar)
+        engine.bars = bars
+        for b in bars:
+            engine.macd.update(b)
+        engine._restored_snapshot = snap
         return engine
 
 

@@ -71,12 +71,12 @@ def check(code, ok, expected, actual, detail=""):
 
 def find_block(src, name):
     """返回 name 函数/类的源码块（按缩进截取），用于静态检查。"""
-    m = re.search(r"^(class |def )" + re.escape(name) + r"\b", src, re.M)
+    m = re.search(r"^(\s*)(?:class |def )" + re.escape(name) + r"\b", src, re.M)
     if not m:
         return ""
     start = m.start()
     lines = src[start:].splitlines()
-    base = len(lines[0]) - len(lines[0].lstrip())
+    base = len(m.group(1))
     out = [lines[0]]
     for ln in lines[1:]:
         if ln.strip() and (len(ln) - len(ln.lstrip())) <= base and not ln.lstrip().startswith(("#", '"""', "'''")):
@@ -390,7 +390,8 @@ uses_snapshot = "state[\"snapshot\"]" in blk or "state['snapshot']" in blk
 check("CHK-052", uses_snapshot,
       "load_state 使用 state['snapshot']（或增量事件）恢复，不重放全量 bars",
       f"state={len(js)/1e6:.1f}MB bars={len(sd['bars'])} load={dt_load:.2f}s uses_state_snapshot={uses_snapshot}",
-      "state_dict 同时存 bars+snapshot；load_state 逐根 update 重放，snapshot 字段只序列化不被消费")
+      "2026-12-31 修复：load_state 直接消费 state['snapshot']（不逐根 update），"
+      "snapshot() 原样还原；恢复后再来新 bar 才物化重放。find_block 支持缩进方法块")
 
 # static gates & packaging
 src_dir = REPO / "src"
