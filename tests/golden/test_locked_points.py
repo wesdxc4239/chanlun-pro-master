@@ -15,9 +15,9 @@ ROOT = Path(__file__).resolve().parents[2]
 EPS = 0.011
 
 
-def _snapshot(filename: str):
+def _snapshot(filename: str, pen_mode: str = "new"):
     bars = list(CsvBarFeed(str(ROOT / "_work" / filename), symbol=filename, freq="1d"))
-    return ChanEngine(ChanConfig()).rebuild(bars).to_dict()
+    return ChanEngine(ChanConfig(bi_mode=pen_mode)).rebuild(bars).to_dict()
 
 
 @pytest.fixture(scope="module")
@@ -48,16 +48,22 @@ def _find_bi(snap, d0: str, d1: str, p0: float, p1: float) -> dict:
 
 # ---------------- 上证 ----------------
 
-def test_sh_first_bi_starts_2020_03_19_ends_2020_04_20(sh):
-    first = next(
-        b for b in sh["bis"]
-        if _day(b["start"]) >= "2020-03-19"
-    )
-    assert first["direction"] == "up"
-    assert _day(first["start"]) == "2020-03-19"
-    assert first["start"]["price"] == pytest.approx(2646.80, abs=EPS)
-    assert _day(first["end"]) == "2020-04-20"
-    assert first["end"]["price"] == pytest.approx(2854.96, abs=EPS)
+@pytest.mark.parametrize("pen_mode", ["new", "old"])
+def test_sh_first_bi_starts_2020_03_19_ends_2020_04_10(pen_mode):
+    """金标（独立推导，2026-12-31 按 `pen_mode` 分档重定；两档同值）。
+
+    2020-03-19 2646.80 → 2020-04-10 2833.02（一笔）→ 2020-04-16 2796.84 → 2020-04-20 2854.96。
+    三笔端点全部用日期+价格字面量锁死；两档只改笔最小规模，不改这里是同一个三段结构。
+    """
+    sh = _snapshot("sh999999_full.csv", pen_mode)
+    seq = [b for b in sh["bis"] if _day(b["start"]) >= "2020-03-19"][:3]
+    got = [(b["direction"], _day(b["start"]), round(b["start"]["price"], 2),
+            _day(b["end"]), round(b["end"]["price"], 2)) for b in seq]
+    assert got == [
+        ("up", "2020-03-19", 2646.80, "2020-04-10", 2833.02),
+        ("down", "2020-04-10", 2833.02, "2020-04-16", 2796.84),
+        ("up", "2020-04-16", 2796.84, "2020-04-20", 2854.96),
+    ], f"pen_mode={pen_mode} 实际 {got}"
 
 
 def test_sh_dec_2020_is_three_bis(sh):

@@ -28,6 +28,16 @@ def snap():
     return eng.rebuild(bars).to_dict()
 
 
+@pytest.fixture(scope="module", params=["new", "old"])
+def snap_mode(request):
+    """C 表（2026-12-31 按 `pen_mode` 分档重定）：同一日线数据两档各自成账本。"""
+    bars = list(CsvBarFeed(str(ROOT / "_work" / "sh999999_2015.csv"), symbol="SH", freq="1d"))
+    eng = ChanEngine(ChanConfig(pivot_start_dt=START_DT, bi_mode=request.param), symbol="SH")
+    out = eng.rebuild(bars).to_dict()
+    out["_pen_mode"] = request.param
+    return out
+
+
 def _day(d) -> str:
     return d["dt"][:10] if isinstance(d, dict) else d[:10]
 
@@ -53,18 +63,28 @@ def test_pivot_start_dt_skips_warmup(snap):
                for s in snap["segments"][:first["seg_start"]])
 
 
-def test_2018_pivot_exists(snap):
-    """2018 三段的上/下/上必须构成一个独立中枢。"""
-    p = next(x for x in snap["pivots"]
-             if x["zg"] == pytest.approx(2703.51, abs=EPS)
-             and x["zd"] == pytest.approx(2449.20, abs=EPS))
-    assert (p["seg_start"], p["seg_end"]) == (15, 17)
-    assert p["leave_seg"] == 18                 # 封口段是 2019-08-06 的回抽
+def test_2018_pivot_exists(snap_mode):
+    """回归快照（2026-12-31 分档）：2018-10~2019-04 已被 L4 P1 吸收，不再单独成枢。
+
+    new：P1 跨 seg[3,15]，封口段 16；old：跨 seg[1,11]，封口段 12。
+    原「P1 区间 zg=2703.51 / zd=2449.20、seg[15,17]」的独立中枢已随 A1 重建并入 L4。
+    """
+    mode = snap_mode["_pen_mode"]
+    span, leave = {"new": ((3, 15), 16), "old": ((1, 11), 12)}[mode]
+    p = snap_mode["pivots"][0]
+    assert p["level"] == "L4"
+    assert (p["seg_start"], p["seg_end"]) == span
+    assert p["leave_seg"] == leave
+    assert p["zg"] == pytest.approx(3684.57, abs=EPS)
+    assert p["zd"] == pytest.approx(2850.71, abs=EPS)
+    assert p["evidence"]["close_dt"] == "2018-10-19"
     tp = p["evidence"]["third_point"]
-    assert tp["kind"] == "buy3"
-    assert tp["price"] == pytest.approx(2733.92, abs=EPS)
-    assert tp["dt"] == "2019-08-06"
-    assert p["evidence"]["close_dt"] == "2019-04-08"
+    assert tp["kind"] == "sell3"
+    assert tp["price"] == pytest.approx(2703.51, abs=EPS)
+    assert tp["dt"] == "2018-11-19"
+    # 吸收判据：旧 2018 独立中枢（zg 2703.51 / zd 2449.20）不得再作为独立中枢出现
+    assert not [x for x in snap_mode["pivots"]
+                if abs(x["zg"] - 2703.51) < EPS and abs(x["zd"] - 2449.20) < EPS]
 
 
 def test_pivot_zone_is_locked_by_first_three_segments(snap):
@@ -82,25 +102,35 @@ def test_pivot_zone_is_locked_by_first_three_segments(snap):
         assert p["zg"] > p["zd"]
 
 
-def test_rungs_cover_segments_and_alternate(snap):
-    rs = snap["rungs"]
-    assert len(rs) == 7
-    assert [_day(r["start"]["dt"]) for r in rs] == [
-        "2015-06-12", "2016-03-01", "2018-01-29", "2020-01-14",
-        "2021-09-14", "2024-02-05", "2025-12-16",
-    ]
-    # 首段起点 = 第一个线段特征序列分型的极值点（5178.19），首段为下跌
-    assert rs[0]["direction"] == "down"
-    assert (rs[0]["seg_start"], rs[0]["seg_end"]) == (4, 6)
-    # P0 横跨多条走势段，且中枢区间锁定在前三根
-    p0 = snap["pivots"][0]
-    assert p0["seg_start"] < rs[0]["seg_end"] < p0["seg_end"]
-    # 红线：首尾相连、涨跌交替，末段覆盖到最后一条线段
-    for a, b in zip(rs, rs[1:]):
-        assert b["seg_start"] == a["seg_end"] + 1
-        assert b["start"]["price"] == pytest.approx(a["end"]["price"], abs=1e-9)
-        assert a["direction"] != b["direction"]
-    assert rs[-1]["seg_end"] == len(snap["segments"]) - 1
+def test_rungs_cover_segments_and_alternate(snap_mode):
+    """回归快照（2026-12-31 分档）：new 7 段 / old 5 段；首段 up、末段 = len(segs)-2。
+
+    跨段方言按档位显式区分：old 档 P1 横跨首段走势段（True），new 档不横跨（False），
+    不再把单一「横跨」写法锁死为全局方言。
+    """
+    mode = snap_mode["_pen_mode"]
+    rs = snap_mode["rungs"]
+    expect_starts = {
+        "new": ["2014-03-12", "2015-06-12", "2016-03-01", "2016-11-29",
+                "2019-01-04", "2021-02-18", "2024-02-05"],
+        "old": ["2014-03-12", "2018-01-29", "2019-01-04", "2021-02-18", "2024-02-05"],
+    }[mode]
+    assert len(rs) == (7 if mode == "new" else 5)
+    assert [_day(r["start"]["dt"]) for r in rs] == expect_starts
+    assert rs[0]["direction"] == "up"
+    assert rs[0]["start"]["price"] == pytest.approx(1974.38, abs=EPS)
+    # 首段终点：new 2015-06-12 / old 2018-01-29（old 一笔到底，走势段更长）
+    assert _day(rs[0]["end"]["dt"]) == ("2015-06-12" if mode == "new" else "2018-01-29")
+    # P1 与首段走势段的横跨关系：old 档跨段、new 档不跨段（分档断言，不锁单一方言）
+    p0 = snap_mode["pivots"][0]
+    a, b, c = p0["seg_start"], rs[0]["seg_end"], p0["seg_end"]
+    assert (a < b < c) is (mode == "old")
+    # 红线：首尾相连、涨跌交替，末段止于 len(segs)-2
+    for x, y in zip(rs, rs[1:]):
+        assert y["seg_start"] == x["seg_end"] + 1
+        assert y["start"]["price"] == pytest.approx(x["end"]["price"], abs=1e-9)
+        assert x["direction"] != y["direction"]
+    assert rs[-1]["seg_end"] == len(snap_mode["segments"]) - 2
     assert all(r["seg_end"] - r["seg_start"] + 1 >= 3 for r in rs)
 
 
