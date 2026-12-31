@@ -1,0 +1,4 @@
+G24 real scan -> []
+CE1 raised: G24 失效判定违规 1 条: [{'rule': 'G24', 'reason': '失效判定读了容差参数', 'func': '_resolve', 'idents': ['atr14']}]
+CE2 raised: G24 失效判定违规 1 条: [{'rule': 'G24', 'reason': '三类点终态非严格式复算结果', 'pivot': 30, 'bar': 897, 'state': 'INVAL
+G25 CE refs: [(1, 'divergence_v9'), (1, 'build_centers')]

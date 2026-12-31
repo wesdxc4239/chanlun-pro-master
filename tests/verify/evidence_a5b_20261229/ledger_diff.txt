@@ -1,0 +1,15 @@
+structure_hash base : 3b23b1625e59bdef484caffa27a36be07c566cac05ede6fe22641ce80ffe748f
+structure_hash after: 3b23b1625e59bdef484caffa27a36be07c566cac05ede6fe22641ce80ffe748f
+hash_equal True
+counts base : {'bis': 1536, 'bis_confirmed': 1535, 'segs': 204, 'segs_confirmed': 203, 'rungs': 32, 'pivots': 30, 'trends': 19, 'signals': 20, 'sig_confirmed': 9, 'sig_invalidated': 11, 'third': 24, 'third_kept': 19}
+counts after: {'bis': 1536, 'bis_confirmed': 1535, 'segs': 204, 'segs_confirmed': 203, 'rungs': 32, 'pivots': 30, 'trends': 19, 'signals': 20, 'sig_confirmed': 9, 'sig_invalidated': 11, 'third': 24, 'third_kept': 19}
+third points base=19 after=19 equal=True
+third state CONF=9 INV=10
+signals base=20 after=20 equal=True
+signal state C/I 9 11
+S1: [{'cls': 1, 'kind': 'sell1', 'bar': 8886, 'price': 4016.39, 'state': 'INVALIDATED', 'confirmed_at': 8911, 'terminal_bar': 8931, 'emit': False}]
+emits all false: True
+funnel extra after: ['g24'] missing: [] common equal: True
+g19-g22 base: [0, 0, 0, 0] after: [0, 0, 0, 0] g24: 0
+actionable/signal_ready key hits: 0
+RESULT: PASS

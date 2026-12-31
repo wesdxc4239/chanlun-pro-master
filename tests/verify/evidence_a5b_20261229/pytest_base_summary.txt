@@ -1,0 +1,5 @@
+FAILED tests/golden/test_locked_points.py::test_sh_first_bi_starts_2020_03_19_ends_2020_04_20 - AssertionError: assert '2020-04-10' == '2020-04-20'
+FAILED tests/test_layers.py::test_bi_matches_spec_shanghai_instance - AssertionError: assert [('2026-06-23...-08-18'), ...] == [('2026-06-23...-09-01'), ...]
+FAILED tests/test_rungs.py::test_2018_pivot_exists - StopIteration
+FAILED tests/test_rungs.py::test_rungs_cover_segments_and_alternate - AssertionError: assert ['2014-03-12'...1-02-18', ...] == ['2015-06-12'...4-02-05', ...]
+4 failed, 324 passed in 60.71s (0:01:00)

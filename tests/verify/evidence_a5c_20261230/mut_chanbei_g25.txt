@@ -1,0 +1,19 @@
+.F..                                                                     [100%]
+=================================== FAILURES ===================================
+_________________________ test_src_tree_zero_reference _________________________
+
+    def test_src_tree_zero_reference():
+        """全 src/ 树 0 引用，且确实覆盖 chanbei 与 chanstruct（非空树）。"""
+        res = v9_guard.scan_v9_refs(ROOT)
+        assert res["files"] > 0
+        assert res["files_by_dir"].get("chanbei", 0) > 0      # chanbei 确有文件被扫
+        assert res["files_by_dir"].get("chanstruct", 0) > 0
+>       assert res["hit_count"] == 0, res["hits"][:5]
+E       AssertionError: [{'file': 'src/chanbei/structure.py', 'line': 320, 'kind': 'from-module', 'name': 'chanstruct.divergence_v9'}, {'file'...', 'name': 'build_centers'}, {'file': 'src/chanbei/structure.py', 'line': 322, 'kind': 'call', 'name': 'build_trends'}]
+E       assert 7 == 0
+
+tests/invariants/test_legacy_v9.py:42: AssertionError
+=========================== short test summary info ============================
+FAILED tests/invariants/test_legacy_v9.py::test_src_tree_zero_reference - AssertionError: [{'file': 'src/chanbei/structure.py', 'line': 320, 'kind': 'from-module', 'name': 'chanstruct.divergence_v9'}, {'file'...', 'name': 'build_centers'}, {'file': 'src/chanbei/structure.py', 'line': 322, 'kind': 'call', 'name': 'build_trends'}]
+assert 7 == 0
+1 failed, 3 passed in 0.36s
