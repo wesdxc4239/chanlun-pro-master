@@ -1,0 +1,37 @@
+# T1 条件放行 · 15 条 FAIL 白名单登记（2026-12-31）
+
+适用范围：`fix/struct-audit-20261226`，审计 64 项、**49 PASS / 15 FAIL**、`structure_hash=3b23b1625e59bdef`。
+本登记不等于修复，只是把 T1 放行时的 FAIL 集合与处置顺序固化；任何一条修复后须同步回收本表行。
+
+## 一、分类与修复顺序
+
+| 类别 | 编号 | 条数 | 处置时点 |
+|---|---|---|---|
+| 口径已变应改判 | CHK-003 / 004 / 034 / 041 / 042 / 043 / 044 / 062 | 8 | 与 C 表、CHK-085 同批，T1 之后 |
+| 真缺陷 | CHK-051 / 052 / 053 / 054 / 057 / 060 | 6 | 按固定顺序 `051→060→053→054→052→057` 修 |
+| 不适用 | CHK-056 | 1 | 记「不适用」，不修 |
+
+## 二、逐条登记
+
+| 编号 | 类别 | 现状（审计实测） | 处置 |
+|---|---|---|---|
+| CHK-003 | 口径已变 | `0/30`：判据仍拿 demo=26 个中枢对账 | 改判为当前 30 中枢口径 |
+| CHK-004 | 口径已变 | `piv_tp=24 demo_tp=25`：期望 25 个三类点 | 改判为 19 条三类点口径 |
+| CHK-034 | 口径已变 | `not_departing=24/25`：按旧「离开」三态判定 | 随 state 两态改判 |
+| CHK-041 | 口径已变 | `violations=2/5`：v9 只看 force_ratio | 随 v9 LEGACY_ONLY 改判 |
+| CHK-042 | 口径已变 | `CONFIRMED but gate fail=4/5`：v9 只判 confirm_bar | 随 v9 LEGACY_ONLY 改判 |
+| CHK-043 | 口径已变 | `invalidated_but_CONFIRMED=5/5`：v9 无失效状态机 | 随 v9 LEGACY_ONLY 改判 |
+| CHK-044 | 口径已变 | `duplicated_with_third_point=5/5`：v9 锚点与三类点重叠 | 随 v9 LEGACY_ONLY 改判 |
+| CHK-062 | 口径已变 | `test_rungs` 锁定「中枢横跨走势段」旧方言 | 随 A0/A2 改判 |
+| CHK-051 | 真缺陷 | snapshot 无 `as_of/cursor` 时点快照 | 修复序列 #1 |
+| CHK-060 | 真缺陷 | `pivot.py:228` 用 `zg > zd`，零宽中枢被跳过（本样本 0 例） | #2 |
+| CHK-053 | 真缺陷 | 生产链路 0 处调用 `assert_level_contract` | #3 |
+| CHK-054 | 真缺陷 | `level_chain` 4 处硬编码 `'ok': True` | #4 |
+| CHK-052 | 真缺陷 | `load_state` 重放全量 bars（`uses_state_=False`） | #5 |
+| CHK-057 | 真缺陷 | `cmd_run` 无 `--out *.html` 分支，与 help 文案不符 | #6 |
+| CHK-056 | 不适用 | `chanbei` 自带结构实现、0 处 import chanstruct | 不修（架构已定：chanbei 为独立包） |
+
+## 三、约束
+- 修复顺序固定：`051→060→053→054→052→057`；同批不得混入 8 条改判。
+- 8 条改判与 C 表、CHK-085 同批，T1 之后另行提交。
+- 任何改动不得改 `structure_hash`、19 条三类点、20 条信号；三开关保持 false。
