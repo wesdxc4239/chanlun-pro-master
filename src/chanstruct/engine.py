@@ -23,6 +23,7 @@ from .level_chain import (apply_center_layout, assert_no_l3_l4_overlap,
 from .rung_centers import (DEDUPE_REMOVED, apply_rung_diag,
                            rebuild_centers_by_rung)
 from .macd import Macd
+from .outcome import annotate_outcomes, assert_outcome_contract
 from .pivot import PivotBuilder
 from .rungs import RungBuilder
 from .segment import SegmentBuilder
@@ -218,6 +219,10 @@ class ChanEngine:
         self.rungs.rebuild(list(segs), self.pivots.pivots)
         # A1 + G4：回填中枢 spans_rungs / 走势段 sub_of_center，记录跨段违规（不挪切点）。
         self.cross_rung_violations = apply_center_layout(self.pivots.pivots, self.rungs.rungs)
+        # 2026-12-31 裁定：中枢结局正交字段（outcome/covered_by/reentered_departures/
+        # lv_up_candidate）只加字段，不改 state / level_up / 账本；守卫不一致即阻断。
+        self.pivot_outcome_report = annotate_outcomes(self.pivots.pivots, segs)
+        assert_outcome_contract(self.pivots.pivots, segs)
         apply_rung_diag(self.rungs.rungs, self.rung_center_diag, segs)
         # G6（2026-12-29）：同级别中枢 [c0,c1] 不得相交（边界相接允许），违反即阻断。
         self.same_level_overlap_violations = assert_no_same_level_overlap(
