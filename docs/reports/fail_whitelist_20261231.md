@@ -16,6 +16,9 @@
 > **再更新（CHK-052 load_state 快照恢复）**：`load_state` 直接消费 `state['snapshot']`，不逐根 update；
 > CHK-052 转 PASS，现为 **65 项 / 63 PASS / 2 FAIL**，剩余 `CHK-056`（不适用）+ `CHK-057`；
 > 修复序第 5 项已关闭，下一项 CHK-057。
+> **再更新（CHK-057 CLI 诚实化，2026-12-31 收口）**：`chanstruct run` 只写 JSON，`--out *.html`
+> 显式 `SystemExit` 并指向 `demo/build_demo.py`；CHK-057 转 PASS，现为 **65 项 / 64 PASS / 1 FAIL**，
+> 仅剩 `CHK-056`（不适用）。真缺陷修复序 6 项全部关闭。
 
 ## 一、分类与修复顺序
 

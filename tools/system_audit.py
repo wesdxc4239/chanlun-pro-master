@@ -423,9 +423,12 @@ check("CHK-056", chanbei_imports > 0, "chanbei 复用 chanstruct 结构层（无
       f"chanbei files importing chanstruct={chanbei_imports}",
       "chanbei 自带 structure/monitor/points 全链，与 chanstruct 完全并行（README 明说相互独立）")
 cli_src = (src_dir / "chanstruct" / "cli.py").read_text(encoding="utf-8")
-check("CHK-057", ".html" in cli_src and "write_html" in cli_src,
-      "chanstruct run 支持 --out *.html（与 help 文案一致）",
-      "cmd_run 只做 json.dump，无 html 分支", "help 写「输出快照/HTML」，实际只写 JSON")
+check("CHK-057", ("或 .html" not in cli_src) and (".html" in cli_src)
+      and ("build_demo.py" in cli_src) and ("write_html" not in cli_src),
+      "chanstruct run 诚实化：--out 只写 JSON，*.html 显式报错并指向 demo/build_demo.py",
+      f"help_html_claim={'或 .html' in cli_src} error_branch={'.html' in cli_src} "
+      f"points_to_demo={'build_demo.py' in cli_src} write_html={'write_html' in cli_src}",
+      "2026-12-31 采「诚实化」方案：不实现第二套 HTML（页面统一走 demo/build_demo.py + demo/template.html）")
 cfg_fields = {f.name for f in dc_fields(ChanConfig)}
 check("CHK-058", any("version" in x or "spec" in x for x in cfg_fields),
       "ChanConfig 带口径版本/schema 版本字段（防止口径漂移）",
