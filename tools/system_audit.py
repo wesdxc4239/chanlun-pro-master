@@ -435,9 +435,11 @@ check("CHK-059", "3-3 分组" not in rungs_src and "end = j + 2" not in rungs_sr
       f"3-3 present={'3-3 分组' in rungs_src}, block present={'end = j + 2' in rungs_src}",
       "_split_pivots L211-217 仍按 3 段一组机械切分；口径已明确停用并以特征序列分型为唯一切点")
 check("CHK-060", "if zg > zd and" not in pivot_src,
-      "PivotBuilder 允许零宽中枢 zd<=zg（口径 §5.1）",
+      "PivotBuilder 允许零宽中枢 zd<=zg（口径 §5.1 / P0）",
       f"rejects_equal={'if zg > zd and' in pivot_src}",
-      "pivot.py L228 用 zg > zd 成立，ZD==ZG 会被跳过（一字板/连续跳空场景丢中枢）")
+      "2026-12-31 修复：pivot.py:272 改 `zg >= zd`；零宽 fixture 见 "
+      "tests/unit/structure/test_zero_width_pivot.py（旧实现 0 中枢 / 新实现 1 中枢，"
+      "并含 ZG<ZD 仍须拒绝的反例）；本样本零宽 0 个，账本 30 不变")
 check("CHK-061", "forced" in rungs_src or "audit_events" in rungs_src,
       "rungs._normalize 的强制覆盖/同向合并写入 audit_events",
       f"has_forced_flag={'forced' in rungs_src} has_audit_events={'audit_events' in rungs_src}",

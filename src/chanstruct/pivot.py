@@ -269,7 +269,7 @@ class PivotBuilder:
             zg = min(self._ext(x, True)[0] for x in win)
             zd = max(self._ext(x, False)[0] for x in win)
             enter = s - 1 if s - 1 >= 0 else None
-            if zg > zd and (enter is not None or not self.cfg.pivot_require_enter):
+            if zg >= zd and (enter is not None or not self.cfg.pivot_require_enter):
                 return self._create(s, zd, zg)
             s += 1
         self._scan_from = s
