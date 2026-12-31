@@ -1,0 +1,56 @@
+.F.                                                                      [100%]
+=================================== FAILURES ===================================
+_________________ test_no_production_reference_to_v9_builders __________________
+
+    def test_no_production_reference_to_v9_builders():
+        """生产代码对 v9 三名的引用 = 0（src/chanstruct 自身除外）。"""
+        hits = {}
+        for f in SRC.rglob("*.py"):
+            if f.name == "divergence_v9.py":
+                continue
+            r = _refs(f, BANNED)
+            if r:
+                hits[str(f.relative_to(ROOT))] = r
+>       assert hits == {}
+E       AssertionError: assert {'src/chanstr...ld_centers')]} == {}
+E         
+E         Left contains 1 more item:
+E         {'src/chanstruct/signals2.py': [(754, 'divergence_v9'), (754, 'build_centers')]}
+E         
+E         Full diff:
+E         - {}
+E         + {
+E         +     'src/chanstruct/signals2.py': [
+E         +         (
+E         +             754,
+E         +             'divergence_v9',
+E         +         ),
+E         +         (
+E         +             754,
+E         +             'build_centers',
+E         +         ),
+E         +     ],
+E         + }
+
+tests/invariants/test_legacy_v9.py:68: AssertionError
+=========================== short test summary info ============================
+FAILED tests/invariants/test_legacy_v9.py::test_no_production_reference_to_v9_builders - AssertionError: assert {'src/chanstr...ld_centers')]} == {}
+  
+  Left contains 1 more item:
+  {'src/chanstruct/signals2.py': [(754, 'divergence_v9'), (754, 'build_centers')]}
+  
+  Full diff:
+  - {}
+  + {
+  +     'src/chanstruct/signals2.py': [
+  +         (
+  +             754,
+  +             'divergence_v9',
+  +         ),
+  +         (
+  +             754,
+  +             'build_centers',
+  +         ),
+  +     ],
+  + }
+1 failed, 2 passed in 0.27s

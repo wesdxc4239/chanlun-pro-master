@@ -1,0 +1,67 @@
+[PASS] CHK-001  引擎 config_hash == demo.meta.config_hash | 5f979a753f24a96e vs 5f979a753f24a96e | 同一 ChanConfig 默认值；config_hash 未带口径版本号
+[FAIL] CHK-002  bis=1466 segs=155 pivots=26 rungs=17 | bis=1536 segs=204 pivots=30 rungs=32
+[FAIL] CHK-003  demo 26 个中枢与 PivotBuilder 一致（值四舍五入到 0.01） | 0/30 | demo 的 pivots 就是 PivotBuilder 产物（不是 v9 build_centers）
+[FAIL] CHK-004  demo 25 个三类点 == PivotBuilder third_point（价/src） | piv_tp=24 demo_tp=25 | 三类点来自 PivotBuilder._on_close
+[PASS] CHK-005  PivotBuilder 中枢 + v9.detect_divergences → 精确复现 demo 5 条 | replicated=5 kinds=Counter({'CONSOLIDATION': 5})
+[FAIL] CHK-006  主链只用 PivotBuilder（src/ 全树 0 处引用 v9.build_centers/build_trends；v9=LEGACY_ONLY） | src_files=48 {'_mut_probe': 1, 'chanbei': 19, 'chanstruct': 28} hits=3 [{'file': 'src/_mut_probe/sub/x.py', 'line': 1, 'kind': 'from-name', 'name': 'divergence_v9'}, {'file': 'src/_mut_probe/sub/x.py', 'line': 3, 'kind': 'call', 'name': 'build_centers'}, {'file': 'src/_mut_probe/sub/x.py', 'line': 3, 'kind': 'attribute', 'name': 'build_centers'}] v9_centers=35 vs PivotBuilder=30（仅审计登记） | A5 §7.2/§7.3：扫描范围 = Path('src').rglob('*.py')，自动覆盖 chanbei 与未来新增目录；旧判据「中枢数相等」作废——两套算法封口顺序不同，编号不可互换
+[PASS] CHK-010  线段链断点=0 | breaks=0 [] | segment._drain：_leading_spike 使 cur_start+=1，跳过连接笔，上一段终点与下一段起点之间留空
+[PASS] CHK-011  相邻线段同向=0 | same=0 [] | 同上：跳 1 笔后段方向奇偶翻转，和上一段同向
+[PASS] CHK-012  每段>=3笔 | min=3
+[PASS] CHK-013  笔 confirmed_at >= end.extreme_src（确认时点不早于端点） | violations=0 [] | BiBuilder._relink_prev_end 事后改上一笔 end 但不更新 confirmed_at（例：bi104 conf=1262, end.src=1264）
+[PASS] CHK-014  线段 confirmed_at >= end.extreme_src | violations=0
+[PASS] CHK-020  走势段首尾相接+方向交替+每段>=3线段 | breaks=0 same=0
+[PASS] CHK-021  非 tent 走势段必须有 confirmed_at | missing=0/31 | RungBuilder.rebuild 全部写 confirmed_at=None；confirmed 语义只落在 cut.status
+[PASS] CHK-022  state=未确认 仅限 tentative 段 | 未确认但 tentative=False: 0 [] | Rung.state 由 cut.status 决定、tentative 只看最后一段，两套确认语义混用
+[PASS] CHK-023  rung 不应引用未确认线段 | last rung seg_end=202 confirmed_segs=203 | Engine.snapshot 把 current() tent 段拼进 rung_segs 再 RungBuilder.rebuild，pivots 却只用 confirmed 段
+[PASS] CHK-024  StructureSnapshot 含 upper（高一级走势段） | keys=['symbol', 'level', 'config_hash', 'bar_count', 'last_dt', 'merged', 'fractals', 'bis', 'segments', 'pivots', 'rungs', 'upper', 'cross_rung_violations', 'same_level_overlap_violations', 'l3_l4_overlap_violations', 'ref_owned_violations', 'ref_owned_count', 'trend_chain_violations', 'trend_reject_stats', 'trends_by_level', 'chain_turns', 'chain_membership', 'chain_membership_violations', 'chain_cross_rung', 'chain_head_reversals', 'signature_groups', 'dedupe_events', 'trends', 'divergences', 'divergence_report', 'signals', 'signals_report', 'gaps', 'bars'] | 高一级走势段不在系统快照/引擎内，由 _work/make_struct_report.py 事后用 level_chain 拼装
+[PASS] CHK-025  day: level_chain.upper 与唯一 Builder（build_upper）数量一致=2 | level_chain.upper=2 builder=2 | 两处都调用 build_upper；不再有“报告脚本另拼一条路径”
+[PASS] CHK-026  高一级走势段覆盖到最后一个走势段终点 | upper_end=16052 last_rung_end=16052 uncovered_ratio=0.0% | build_upper 显式补一根覆盖到末段的尾段，且只允许最后一根 tentative
+[PASS] CHK-030  G4：非升级中枢核心+延伸 ⊆ 单一走势段；升级中枢可跨段 | violations=0 [] | REBASELINE A1-1.4-20261229：默认 center⊆rung，唯一例外 level_up 且 seg_count>=9；rung1(sample_start)/tentative_tail 不参与违规
+[PASS] CHK-031  G4 + 走势段不变量：center_count>=1 或 covered_by 非空 或边界豁免 | violations=0 rung_without_center=[] | REBASELINE PR1.5-1B-6-20261229：sub_of_center 口径废弃，改 covered_by（1..2 成员）；rung1 center_count=0(boundary=sample_start, counted=false)
+[PASS] CHK-032  Pivot.zg/zd == range_hi/range_lo（区间极值，同源） | mismatch=0 [] | A2：zg/zd/gg/dd 全用原始K high/low；struct_hi/lo（旧 g/d）只作锚点/方向/展示，禁止与 range 混比
+[PASS] CHK-033  每条封口中枢 leave_seg == third_point.seg | violations=0 | 事实如此（tests/test_pivot.py 锁定）；说明 leave_seg 的真实语义=三类点封口/回抽段
+[FAIL] CHK-034  leave_seg 沿自身方向越出中枢边界（可作离开段） | not_departing=24/25 [29, 30, 32, 3, 4, 5] | leave_seg 是封口/回抽段，24/25 的端点并不在自身方向越界；下游把它当离开段即系统性误判
+[PASS] CHK-035  统一级别枚举（口径 §0.2：L1 笔/L2 线段/L3 走势段/L4 高一级） | engine level strings=['L2', 'L3', 'L4'] | A1：线段中枢 L3，seg_count>=9 升级 L4；走势段 L3；周期名只作显示
+[PASS] CHK-040  背驰账本按 A3+A6 重建（≤19 条），v9 的 5 条只作 legacy 归档比对 | engine ledger=1 (TREND=1, PAN=0) vs legacy v9=5 | REBASELINE PR2-A-20261229：旧 97 条（divergence.py 线段级口径）整体归档 deprecated，不再与 v9 的 5 条逐条比对
+[FAIL] CHK-041  背驰离开段在其方向越过中枢边界（B1 结构门） | violations=2/5 [2, 3] | v9.detect_divergences 只看 force_ratio，不检查 leave 方向/位置；v9.build_centers 的 leave 判定与 Pivot.leave_seg 语义不同
+[FAIL] CHK-042  CONFIRMED 必须通过 MACD 门（面积∧DIF∧DEA） | CONFIRMED but gate fail=4/5 [1, 3, 4, 5] | v9 state 只判 confirm_bar 是否存在；force_ratio 计算了 r_area 却只当辅助；DIF/DEA 完全未参与
+[FAIL] CHK-043  信号确认后跌破失效价应更新状态为 INVALIDATED | invalidated_but_CONFIRMED=5/5 [(1, 3268, 197), (2, 5760, 505), (3, 9840, 1823), (4, 13869, 56), (5, 15682, 42)] | DivergenceV9 无状态机/无持久化；invalidation 只是字符串；demo 无 invalidated_at 字段
+[FAIL] CHK-044  背驰点与三类点不得锚定同一回抽段 | duplicated_with_third_point=5/5 [(1, 5, 3032), (2, 9, 5218), (3, 16, 7980), (4, 21, 13781), (5, 24, 15600)] | 两者读取同一个 Pivot.leave_seg，且无 type 互斥表
+[PASS] CHK-045  三类点：保留数 = buy3+sell3，保留+剔除 = 三类点总数（S1-R2：L4 回抽重入剔除） | buy3+sell3=19 kept=19 dropped=5 of 24; signals={'sell3': 9, 'buy3': 10, 'sell1': 1} | REBASELINE PR2-S1R2-20261229：L4 三类点改按 rung 端点重算，回抽重入中枢的 5 条进 signal_rejects(pullback_reentered)，不再一枢一条机械外推
+[PASS] CHK-080  G19 四字段：position_bar==born_at、confirmed_at==源段 c1、born<=confirmed<=verdict | g19=0 | REBASELINE PR2-S1R2：违反即抛 ValueError；funnel.g19 记录违例条数
+[PASS] CHK-081  G20 一枢一点 + 锚点级别端点（L3 线段 / L4 rung） | g20=0 dup=0 anchor_not_level_end=0 third=19 pivots_with_seal=24 | REBASELINE PR2-S1R2：去重键改 pivot_id；L4 三类点混用线段端点即 anchor_not_level_end
+[PASS] CHK-082  G21 方向：上行趋势顶背驰只出 S1、下行底背驰只出 B1 | g21=0 buy_on_up=0 sell_on_down=0 | REBASELINE PR2-S1R2：禁止反号；funnel 计数必须为 0
+[PASS] CHK-083  G22 PAN tier=4：无一类点衍生、emits_signal 仍 false、漏斗与 div_rejects 双向对账 | g22=0 pan_rows=0 accepted_pan=0 pan_types=9 by_reason={'still_in_center': 6, 'not_in_chain': 3} dup=0 | REBASELINE PR2-A4B2：PAN 只入 tier=4 watch；原因码族 no_center/still_in_center/no_new_extreme/not_in_chain/force_fail_gate/macd_undefined/no_departure_window
+[PASS] CHK-084  PAN K2 分支状态字段存在（pan_branch_status / pan_branch_verified） | status=UNVERIFIED verified=False | A4b-②B：K2 分支标 UNVERIFIED，首条真实 K2 走通后再翻 true
+[PASS] CHK-046  每条 TREND 背驰的 c 必须取 B 的引用位（depart_seg / last_absorbed） | on_ref_slot=1/1 | REBASELINE PR2-A-20261229：A6 候选序 depart_seg→last_absorbed；禁止 _same_dir_ref/跨段拼/用 a 代 b
+[PASS] CHK-047  按口径 D4（ZD/ZG 分离）至少形成 1 条多中枢趋势 | ZD/ZG sep={'down': 12, 'up': 14, 'overlap': 3} but trends: engine multi-center=0/total26, v9 relation={'expand_down': 11, 'expand_up': 14, 'overlap': 3, 'trend_down': 1} | engine trend._bands_overlap 与 v9 center_relation 都用 [DD,GG] 判分离；D4 要求 [ZD,ZG]；26 个中枢被压成 26 条单中枢盘整
+[PASS] CHK-050  信号对象含 state / invalidated_at / 失效价 | signal fields=['bar', 'born_at', 'class', 'confirmed_at', 'direction', 'emits_signal', 'expired_at', 'invalidated_at', 'kind', 'level', 'position_bar', 'price', 'seal_seg_owner', 'source', 'state', 'struct_verdict_bar', 'terminal_bar'] | Signal 只有 kind/price/bar/confidence/evidence；无状态机
+[FAIL] CHK-051  系统快照/API 提供 as_of/cursor 时点快照 | snapshot keys=['symbol', 'level', 'config_hash', 'bar_count', 'last_dt', 'merged', 'fractals', 'bis', 'segments', 'pivots', 'rungs', 'upper', 'cross_rung_violations', 'same_level_overlap_violations', 'l3_l4_overlap_violations', 'ref_owned_violations', 'ref_owned_count', 'trend_chain_violations', 'trend_reject_stats', 'trends_by_level', 'chain_turns', 'chain_membership', 'chain_membership_violations', 'chain_cross_rung', 'chain_head_reversals', 'signature_groups', 'dedupe_events', 'trends', 'divergences', 'divergence_report', 'signals', 'signals_report', 'gaps', 'bars'] | Engine 只有 rebuild 全量快照；无 stateAt(cursor)；回放只能外包，demo 自写 conclusionAt 导致泄漏未来
+[FAIL] CHK-052  load_state 使用 state['snapshot']（或增量事件）恢复，不重放全量 bars | state=22.5MB bars=16320 load=0.58s uses_state_snapshot=False | state_dict 同时存 bars+snapshot；load_state 逐根 update 重放，snapshot 字段只序列化不被消费
+[FAIL] CHK-053  生产链路调用 assert_level_contract（级别契约门） | call_sites=[] | v9 级别断言只在 tests/test_divergence_v9.py 中调用，引擎/构建路径从不执行
+[FAIL] CHK-054  不变量结果必须由实算得出 | level_chain 硬编码 'ok': True 次数=4 | build_level_chain 返回的 invariants 全部写死 ok=True；校验失败的 raise 与返回值无关
+[PASS] CHK-055  仓库内含 demo 构建脚本（build_demo.py） | found=['demo/build_demo.py'] | zip 交付只有 html+json；demo 由外部未入库脚本生成，无法审计/复跑/回归
+[FAIL] CHK-056  chanbei 复用 chanstruct 结构层（无重复结构实现） | chanbei files importing chanstruct=0 | chanbei 自带 structure/monitor/points 全链，与 chanstruct 完全并行（README 明说相互独立）
+[FAIL] CHK-057  chanstruct run 支持 --out *.html（与 help 文案一致） | cmd_run 只做 json.dump，无 html 分支 | help 写「输出快照/HTML」，实际只写 JSON
+[PASS] CHK-058  ChanConfig 带口径版本/schema 版本字段（防止口径漂移） | fields_with_version=['spec_version'] | config_hash 只哈希参数值；口径改版后旧 config 哈希不变，无法识别输出对应哪版口径
+[PASS] CHK-059  rungs.py 停用 3+3 机械插点（口径 v2.1 §4.4） | 3-3 present=False, block present=False | _split_pivots L211-217 仍按 3 段一组机械切分；口径已明确停用并以特征序列分型为唯一切点
+[FAIL] CHK-060  PivotBuilder 允许零宽中枢 zd<=zg（口径 §5.1） | rejects_equal=True | pivot.py L228 用 zg > zd 成立，ZD==ZG 会被跳过（一字板/连续跳空场景丢中枢）
+[PASS] CHK-061  rungs._normalize 的强制覆盖/同向合并写入 audit_events | has_forced_flag=True has_audit_events=True | _normalize L318-321 直接改 start/i0/direction（按净价重算方向），静默覆盖特征序列结果，无事件可追溯
+[FAIL] CHK-062  回归基线不锁定「中枢横跨走势段」旧方言 | test_rungs locks cross-rung=True | tests/test_rungs.py L95-96 把跨段中枢写成断言；修 CHK-030 时该测试必然失败，需随口径重定基线
+[PASS] CHK-063  A1：任何中枢 seg_count>=9 都升级 L4（单对象，去重后共 7 个） | upgraded=[(4, 15), (5, 12), (7, 13), (20, 18), (23, 10), (24, 12), (26, 9)] | REBASELINE A1-1.4-20261229 / PR1.5-1B-6：P44/P49/P58 与 P20/P4/P24、P34 与 P5 均为同一中枢被建两次，删除后 L4 10→7、总账 35→30
+[PASS] CHK-064  A1/G4：按段内重建 + 去重后 cross_rung_violations = 0 | violations=0 centers=[] | REBASELINE A1-1.4-20261229 / PR1.5-1B-5：16 个未升级跨段按 rung 切片重建；7 个升级中枢保持单对象；rung1 记 sample_start 不计数
+[PASS] CHK-065  A2：全部中枢判定价源 = range（原始K high/low） | bases=['range'] | struct_hi/lo 仅锚点/方向/展示；同一判定两端必须同为 range
+[PASS] CHK-066  G6：同级别中枢线段区间 [c0,c1] 不相交（边界相接允许） | same_level_overlap_violations=0 [] | REBASELINE PR1.5-1B-5：同一中枢被建两次已删除（P44/P49/P58）；合法关系只保留 sub_of_center / seq / extend / extend_upgrade
+[PASS] CHK-067  R-COVER：L4 吸收段 owned_by 唯一且覆盖核心+延伸（不含进入段） | owned_segs=89 l4=[4, 5, 7, 20, 23, 24, 26] bad=[] | REBASELINE PR1.5-1B-5：enter 可为 owned 段，但不得算作本中枢吸收段
+[PASS] CHK-068  sub_of_center 必须指向存在的 L4 | bad=[] | REBASELINE PR1.5-1B-5：删除 P44/P49/P58 后 R7→4 R21→20 R27→24
+[PASS] CHK-069  L4 spans 连续 + dedupe.removed(P34, kept=P5) + 账本 30（23 L3 + 7 L4） | spans_bad=[] dedupe=['P34', 'P44'] counted=30 l3=23 | REBASELINE PR1.5-1B-6-20261229：P34 为跨级重复（L3 伪装），删除后 31→30，差额=P46（R29 自由段仅 seg180，181-184 已 owned by P26）
+[PASS] CHK-070  G7：L3 与 L4 线段区间不相交，且 L3 不吸收 owned 段 | l3_l4_overlap_violations=0 [] | REBASELINE PR1.5-1B-6：L3 只在 free 段重建；sub_of_center 口径废弃，改 covered_by
+[PASS] CHK-071  P-1：covered_by 只指向真实占用本段线段的 L4，覆盖 rung 12 条 | covered=[6, 7, 8, 10, 21, 22, 23, 25, 26, 27, 29, 30] bad=[] | REBASELINE PR1.5-1B-6：不变量改为 center_count>=1 OR covered_by 非空 OR 边界
+[PASS] CHK-076  G9（R-TURN）：链成员互斥、每中枢恰属 1 链、转折中枢归前链 | chain_violations=0 conflicts=0 missing=[] chains=19 turns=['P31', 'P36', 'P38', 'P40', 'P16', 'P28', 'P5', 'P20', 'P24'] | REBASELINE PR1.5-1B-9-20261229：前链优先（左→右贪心），取消长链优先
+[PASS] CHK-075  R-TREND：趋势链同级/相邻/分离/同向，级别隔离，30 中枢全部归链 | trend_chain_violations=0 switch={'direction_legacy': 12, 'overlap': 3, 'level': 10, 'chainable': 4} L3=15 L4=4 | REBASELINE PR1.5-1B-8-20261229：方向改取分离方向（sep_up/sep_dn），enter 方向只作 strict_a_match 诊断；L4 夹在两 L3 之间不得跨级成链
+[PASS] CHK-073  G8（R-REF）：封口/进入/离开段只读引用，owner 与全局 owned_by 一致 | ref_owned_violations=0 ref_owned_count=11 [] | REBASELINE PR1.5-1B-7-20261229：引用不进 seg_count/GG/DD，不写 owned_by，不产生 dedupe 事件
+[PASS] CHK-074  R-REF：seal_seg_owner 字段扫描（3 个）逐个确认三类点；全账本三类点 24 | tp=24 seal_owners=[(33, 20), (4, 35), (22, 153)] | REBASELINE PR1.5-1B-7：P22 sell3@153 恢复（段属 P23）；P33/P4 同型确认
+[PASS] CHK-072  P-3：按 (round(zg,2), round(zd,2)) 分组后无重复签名 | signature_groups_duplicated=0 [] | REBASELINE PR1.5-1B-6：同签名（同 level 或跨 level）必须全部复核
+
+SUMMARY: 64 checks, PASS 47, FAIL 17
+FAIL codes: CHK-002 CHK-003 CHK-004 CHK-006 CHK-034 CHK-041 CHK-042 CHK-043 CHK-044 CHK-051 CHK-052 CHK-053 CHK-054 CHK-056 CHK-057 CHK-060 CHK-062
