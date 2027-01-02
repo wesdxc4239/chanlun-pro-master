@@ -3,6 +3,26 @@
 适用范围：`fix/struct-audit-20261226`，审计 64 项、**49 PASS / 15 FAIL**、`structure_hash=3b23b1625e59bdef`。
 本登记不等于修复，只是把 T1 放行时的 FAIL 集合与处置顺序固化；任何一条修复后须同步回收本表行。
 
+> **状态更新（2026-12-31，T1 后第一批）**：8 条「口径已变应改判」已按 Q-01 / A1 / A5 / state 两态改写判据并转 PASS，
+> 同时新增 `CHK-085`（G25 单列）；审计现为 **65 项 / 58 PASS / 7 FAIL**，剩余 FAIL =
+> `CHK-051/052/053/054/056/057/060`（6 条真缺陷 + CHK-056 不适用）。
+> **再更新（CHK-051 修复 + 确认位修正同批）**：CHK-051 转 PASS，现为 **65 项 / 59 PASS / 6 FAIL**。
+> **再更新（CHK-060 零宽中枢）**：`pivot.py:272` 改 `zg >= zd`，CHK-060 转 PASS，现为
+> **65 项 / 60 PASS / 5 FAIL**。
+> **再更新（CHK-053 级别契约门）**：新增 `src/chanstruct/level_contract.py` 并在 `engine.snapshot()`
+> 出口调用，CHK-053 转 PASS，现为 **65 项 / 61 PASS / 4 FAIL**。
+> **再更新（CHK-054 不变量实算）**：`level_chain` 四条 invariants 改按实算（`'ok': True` 字面量 0 处），
+> CHK-054 转 PASS，现为 **65 项 / 62 PASS / 3 FAIL**。
+> **再更新（CHK-052 load_state 快照恢复）**：`load_state` 直接消费 `state['snapshot']`，不逐根 update；
+> CHK-052 转 PASS，现为 **65 项 / 63 PASS / 2 FAIL**，剩余 `CHK-056`（不适用）+ `CHK-057`；
+> 修复序第 5 项已关闭，下一项 CHK-057。
+> **再更新（CHK-057 CLI 诚实化，2026-12-31 收口）**：`chanstruct run` 只写 JSON，`--out *.html`
+> 显式 `SystemExit` 并指向 `demo/build_demo.py`；CHK-057 转 PASS，现为 **65 项 / 64 PASS / 1 FAIL**，
+> 仅剩 `CHK-056`（不适用）。真缺陷修复序 6 项全部关闭。
+> **终态（2027-01-02 发起人裁定：审计三分类）**：`system_audit.py` 输出改为「通过 / 失败 / 不适用」，
+> CHK-056 以 `na()` 登记「不适用：chanbei 为独立 v8 内核，不在结构基线范围内」，不计失败。
+> 本版登记 **65 项 = 通过 64 / 失败 0 / 不适用 1**；白名单至此关闭，仅保留此条 N/A 记录。
+
 ## 一、分类与修复顺序
 
 | 类别 | 编号 | 条数 | 处置时点 |

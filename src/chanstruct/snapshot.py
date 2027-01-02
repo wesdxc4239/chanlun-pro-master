@@ -20,6 +20,8 @@ class StructureSnapshot:
     config_hash: str
     bar_count: int
     last_dt: Optional[str]
+    cursor: int = -1
+    as_of: Optional[str] = None
     merged: List[Dict[str, Any]] = field(default_factory=list)
     fractals: List[Dict[str, Any]] = field(default_factory=list)
     bis: List[Dict[str, Any]] = field(default_factory=list)
@@ -49,6 +51,7 @@ class StructureSnapshot:
     signals_report: Dict[str, Any] = field(default_factory=dict)
     gaps: List[Dict[str, Any]] = field(default_factory=list)
     bars: List[Dict[str, Any]] = field(default_factory=list)
+    level_contract: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -57,6 +60,8 @@ class StructureSnapshot:
             "config_hash": self.config_hash,
             "bar_count": self.bar_count,
             "last_dt": self.last_dt,
+            "cursor": self.cursor,
+            "as_of": self.as_of,
             "merged": self.merged,
             "fractals": self.fractals,
             "bis": self.bis,
@@ -86,7 +91,69 @@ class StructureSnapshot:
             "signals_report": self.signals_report,
             "gaps": self.gaps,
             "bars": self.bars,
+            "level_contract": self.level_contract,
         }
+
+    def state_at(self, cursor: int) -> Dict[str, Any]:
+        """回放视图：只返回 `cursor` 时点已存在/已可判的对象，不读未来。
+
+        - `cursor > self.cursor` 直接抛 `ValueError`（快照之后不可读）；
+        - 层级对象按 start/end/confirmed_at 截断；中枢按 born_at/confirmed_at；
+        - 信号按四字段事件（born/confirmed/invalidated/expired）推进状态。
+        返回字段与全量快照同名，但只含 ≤cursor 的部分；`as_of` 为 cursor 那根 K 的时间。
+        """
+        if not isinstance(cursor, int) or isinstance(cursor, bool) or cursor < 0:
+            raise ValueError(f"cursor 非法：{cursor!r}")
+        if cursor > self.cursor:
+            raise ValueError(f"cursor({cursor}) 晚于快照时点({self.cursor})：禁止读取未来")
+
+        def layer_state(o: Dict[str, Any]) -> Optional[str]:
+            s, e = int(o["start"]["extreme_src"]), int(o["end"]["extreme_src"])
+            if s > cursor:
+                return None
+            if e > cursor:
+                return "FORMING"
+            c = o.get("confirmed_at")
+            return "CONFIRMED" if c is not None and int(c) <= cursor else "UNCONFIRMED"
+
+        layers: Dict[str, List[Dict[str, Any]]] = {}
+        for name in ("bis", "segments", "rungs"):
+            vis = []
+            for o in getattr(self, name):
+                st = layer_state(o)
+                if st is not None:
+                    vis.append(dict(o, state_at=st))
+            layers[name] = vis
+
+        pivots = []
+        for p in self.pivots:
+            b = p.get("born_at")
+            if b is None or int(b) > cursor:
+                continue
+            closed = (p.get("leave_seg") is not None and p.get("confirmed_at") is not None
+                      and int(p["confirmed_at"]) <= cursor)
+            pivots.append(dict(p, state_at="CLOSED" if closed else "FORMING"))
+
+        signals = []
+        for x in self.signals:
+            b = x.get("born_at")
+            if b is None or int(b) > cursor:
+                continue
+            events = [(x.get("born_at"), "CANDIDATE"), (x.get("confirmed_at"), "CONFIRMED"),
+                      (x.get("invalidated_at"), "INVALIDATED"), (x.get("expired_at"), "EXPIRED")]
+            st = "PENDING" if x.get("state") == "PENDING" else "CANDIDATE"
+            for bar, lab in sorted((e for e in events if e[0] is not None),
+                                   key=lambda e: int(e[0])):
+                if int(bar) <= cursor:
+                    st = lab
+            if x.get("state") == "PENDING" and x.get("confirmed_at") is None:
+                st = "PENDING"
+            signals.append(dict(x, state_at=st))
+
+        as_of = self.bars[cursor].get("dt") if 0 <= cursor < len(self.bars) else None
+        return {"cursor": cursor, "as_of": as_of, "bars": self.bars[:cursor + 1],
+                "bis": layers["bis"], "segments": layers["segments"],
+                "rungs": layers["rungs"], "pivots": pivots, "signals": signals}
 
     def to_json(self, indent: Optional[int] = None) -> str:
         return json.dumps(self.to_dict(), ensure_ascii=False, indent=indent, default=str)

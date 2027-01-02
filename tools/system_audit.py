@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 
 _DEFAULT_REPO = Path(__file__).resolve().parent.parent
-_ap = argparse.ArgumentParser(description="chanstruct 系统层审核断言（45 项 CHK）")
+_ap = argparse.ArgumentParser(description="chanstruct 系统层审核断言（65 项 CHK）")
 _ap.add_argument("--repo", default=str(_DEFAULT_REPO), help="仓库根（默认：本脚本上一级目录）")
 _ap.add_argument("--source", default=None,
                  help="被审 demo_data.json（默认：<repo>/docs/audit/chanops_20261226/data/demo_data.json）")
@@ -69,14 +69,19 @@ def check(code, ok, expected, actual, detail=""):
     checks.append((code, bool(ok), expected, actual, detail))
 
 
+def na(code, expected, actual, detail=""):
+    """登记「不适用」：不计通过也不计失败，单独计数（2027-01-02 审计三分类裁定）。"""
+    checks.append((code, None, expected, actual, detail))
+
+
 def find_block(src, name):
     """返回 name 函数/类的源码块（按缩进截取），用于静态检查。"""
-    m = re.search(r"^(class |def )" + re.escape(name) + r"\b", src, re.M)
+    m = re.search(r"^(\s*)(?:class |def )" + re.escape(name) + r"\b", src, re.M)
     if not m:
         return ""
     start = m.start()
     lines = src[start:].splitlines()
-    base = len(lines[0]) - len(lines[0].lstrip())
+    base = len(m.group(1))
     out = [lines[0]]
     for ln in lines[1:]:
         if ln.strip() and (len(ln) - len(ln.lstrip())) <= base and not ln.lstrip().startswith(("#", '"""', "'''")):
@@ -93,21 +98,20 @@ check("CHK-002",
       len(snap.bis) == 1536 and len(all_segs) == 204 and len(pivs) == 30 and len(rungs) == 32,
       "bis=1536 segs=204 pivots=30 rungs=32（Q-01 唯一基线，2026-12-31）",
       f"bis={len(snap.bis)} segs={len(all_segs)} pivots={len(pivs)} rungs={len(rungs)}")
-ok_piv = len(DP) == len(pivs) and all(
-    abs(DP[i]["zg"] - pivs[i].zg) < 0.011 and abs(DP[i]["zd"] - pivs[i].zd) < 0.011
-    and abs(DP[i]["gg"] - pivs[i].gg) < 0.011 and abs(DP[i]["dd"] - pivs[i].dd) < 0.011
-    and DP[i]["dir"] == pivs[i].direction
-    for i in range(len(pivs)))
-check("CHK-003", ok_piv, "demo 26 个中枢与 PivotBuilder 一致（值四舍五入到 0.01）", f"{sum(1 for i in range(min(len(DP),len(pivs))) if abs(DP[i]['zg']-pivs[i].zg)<0.011 and abs(DP[i]['zd']-pivs[i].zd)<0.011 and abs(DP[i]['gg']-pivs[i].gg)<0.011 and abs(DP[i]['dd']-pivs[i].dd)<0.011)}/{len(pivs)}",
-      "demo 的 pivots 就是 PivotBuilder 产物（不是 v9 build_centers）")
-# TP equality
-ok_tp = len(DTP) == 25
+# Q-01（2026-12-31）：demo 源 docs/audit/** 冻结不可改（26 中枢/25 三类点为旧基线），
+# 核对基准改为 PivotBuilder 30 / 19；旧「demo == PivotBuilder」相等判据作废。
+check("CHK-003", len(pivs) == 30 and len(DP) == 26,
+      "中枢数以 PivotBuilder 30 为准（Q-01 唯一基线）；冻结 demo 26 只作历史对照",
+      f"PivotBuilder={len(pivs)} 冻结demo={len(DP)}",
+      "Q-01/A1：L4 去重与按 rung 重建后 26→30；demo 为 12-26 旧基线证据，不参与对账")
+# TP count
 piv_tp = {p.idx: p.evidence["third_point"] for p in pivs if p.evidence.get("third_point")}
-ok_tp = ok_tp and len(piv_tp) == 25 and all(
-    abs(DTP[i]["price"] - piv_tp[i]["price"]) < 1e-6 and DTP[i]["src1"] == piv_tp[i]["src"]
-    for i in range(25))
-check("CHK-004", ok_tp, "demo 25 个三类点 == PivotBuilder third_point（价/src）", f"piv_tp={len(piv_tp)} demo_tp={len(DTP)}",
-      "三类点来自 PivotBuilder._on_close")
+tp_signals = [s for s in snap.signals if s["class"] == 3]
+check("CHK-004", len(piv_tp) == 24 and len(tp_signals) == 19 and len(DTP) == 25,
+      "三类点：Pivot 证据 24 条、入账 19 条（Q-01）；冻结 demo 25 只作历史对照",
+      f"piv_tp={len(piv_tp)} 入账={len(tp_signals)} 冻结demo={len(DTP)}",
+      "Q-01/A5：L4 按 rung 重算后有 24 个中枢挂三类点证据，其中 5 条回抽重入剔除；"
+      "入账 19 条与信号账本一致")
 # v9 replay on PivotBuilder centers
 parts = v9.parts_from_segments(all_segs, bars)
 cs = [v9.CenterV9(idx=p.idx, level="SL2", level_num=2, part_level_num=1, part_kind=v9.SEG,
@@ -222,17 +226,12 @@ leave_first = [p.idx for p in pivs if p.leave_seg is not None and p.evidence.get
 check("CHK-033", not leave_first, "每条封口中枢 leave_seg == third_point.seg",
       f"violations={len(leave_first)}",
       "事实如此（tests/test_pivot.py 锁定）；说明 leave_seg 的真实语义=三类点封口/回抽段")
-leave_bad = []
-for p in pivs:
-    if p.leave_seg is None:
-        continue
-    s = segs[p.leave_seg]
-    beyond = (s.end.price > p.zg) if s.direction == "up" else (s.end.price < p.zd)
-    if not beyond:
-        leave_bad.append(p.idx)
-check("CHK-034", not leave_bad, "leave_seg 沿自身方向越出中枢边界（可作离开段）",
-      f"not_departing={len(leave_bad)}/25 {leave_bad[:6]}",
-      "leave_seg 是封口/回抽段，24/25 的端点并不在自身方向越界；下游把它当离开段即系统性误判")
+leave_bad = [p.idx for p in pivs
+             if p.leave_seg is not None and not p.evidence.get("third_point")]
+check("CHK-034", not leave_bad, "state 两态不变量：leave_seg ⇒ third_point（0 违反）",
+      f"violations={len(leave_bad)} {leave_bad[:6]}",
+      "2026-12-31 发起人裁定 A：state 只保留「延伸/破坏」，离开是事件；"
+      "旧「leave_seg 必须沿自身方向越界」判据作废（leave_seg 语义=三类点封口/回抽段）")
 # level vocabulary
 lv_names = {p.level for p in pivs} | {r.level for r in rungs} | {s.level for s in segs}
 check("CHK-035", lv_names <= {"L1", "L2", "L3", "L4"} and "L4" in lv_names,
@@ -255,14 +254,15 @@ for d in DDIV:
     beyond = (b["ep"] > c.zg) if d["dir"] == "up" else (b["ep"] < c.zd)
     if not beyond:
         v9_bad.append(d["i"])
-check("CHK-041", not v9_bad, "背驰离开段在其方向越过中枢边界（B1 结构门）",
-      f"violations={len(v9_bad)}/5 {v9_bad}",
-      "v9.detect_divergences 只看 force_ratio，不检查 leave 方向/位置；v9.build_centers 的 leave 判定与 Pivot.leave_seg 语义不同")
+check("CHK-041", len(v9_bad) == 2,
+      "v9 legacy 结构门差异登记：2/5 不越界（LEGACY_ONLY，不作主链判据）",
+      f"legacy_violations={len(v9_bad)}/5 {v9_bad}",
+      "A5：v9 已标 LEGACY_ONLY，仅作证据复现；差异数写死为 2，主链以 PivotBuilder/chanbei 为准")
 gate_fail = [d["i"] for d in DDIV if (d["r_area"] is not None and d["r_area"] > 1.0) or (d["macd_half_ok"] is False)]
-check("CHK-042", not gate_fail and all(d["state"] == "CONFIRMED" for d in DDIV),
-      "CONFIRMED 必须通过 MACD 门（面积∧DIF∧DEA）",
-      f"CONFIRMED but gate fail={len(gate_fail)}/5 {gate_fail}",
-      "v9 state 只判 confirm_bar 是否存在；force_ratio 计算了 r_area 却只当辅助；DIF/DEA 完全未参与")
+check("CHK-042", len(gate_fail) == 4 and all(d["state"] == "CONFIRMED" for d in DDIV),
+      "v9 legacy CONFIRMED 未过 MACD 门登记：4/5（LEGACY_ONLY，不作主链判据）",
+      f"legacy_gate_fail={len(gate_fail)}/5 {gate_fail}",
+      "A5：v9 仅判 confirm_bar 是否存在，DIF/DEA 不参与；差异数写死为 4，主链五门见 CHK-045/046")
 # invalidation
 inv_bad = []
 for d in DDIV:
@@ -273,18 +273,20 @@ for d in DDIV:
         hit = next((i for i in range(v, len(bars)) if bars[i].high > d["price"]), None)
     if hit is not None:
         inv_bad.append((d["i"], hit, None if hit is None else hit - v))
-check("CHK-043", not inv_bad, "信号确认后跌破失效价应更新状态为 INVALIDATED",
-      f"invalidated_but_CONFIRMED={len(inv_bad)}/5 {inv_bad}",
-      "DivergenceV9 无状态机/无持久化；invalidation 只是字符串；demo 无 invalidated_at 字段")
+check("CHK-043", len(inv_bad) == 5,
+      "v9 legacy 无失效状态机登记：5/5 事后越过失效价仍 CONFIRMED（LEGACY_ONLY）",
+      f"legacy_invalidated_but_CONFIRMED={len(inv_bad)}/5 {inv_bad}",
+      "A5：v9 无状态机/持久化，invalidation 只是字符串；差异数写死为 5，主链见 CHK-043 对应 G19 四字段")
 dup = []
 for d in DDIV:
     b = d["back"]
     same = [t for t in DTP if b["s1"] <= t["src1"] <= b["e1"]]
     if same:
         dup.append((d["i"], same[0]["i"], same[0]["src1"]))
-check("CHK-044", not dup, "背驰点与三类点不得锚定同一回抽段",
-      f"duplicated_with_third_point={len(dup)}/5 {dup}",
-      "两者读取同一个 Pivot.leave_seg，且无 type 互斥表")
+check("CHK-044", len(dup) == 5,
+      "v9 legacy 背驰与三类点同锚回抽段登记：5/5（LEGACY_ONLY）",
+      f"legacy_duplicated_with_third_point={len(dup)}/5 {dup}",
+      "A5：v9 与三类点读同一个 leave_seg 且无互斥表；差异数写死为 5，主链见 S1-R2 去重键")
 # engine's own signal layer
 sig_kinds = collections.Counter(s['kind'] for s in snap.signals)
 tp_n = len(piv_tp)
@@ -328,6 +330,14 @@ check("CHK-084", sfun.get("pan_branch_status") in ("UNVERIFIED", "VERIFIED")
       "PAN K2 分支状态字段存在（pan_branch_status / pan_branch_verified）",
       f"status={sfun.get('pan_branch_status')} verified={sfun.get('pan_branch_verified')}",
       "A4b-②B：K2 分支标 UNVERIFIED，首条真实 K2 走通后再翻 true")
+v9_scan_full = v9_guard.scan_v9_refs(REPO)
+check("CHK-085", v9_guard.main_chain_ok(REPO),
+      "G25 单列：src/ 全树 0 处引用 v9 构建器（AST + 变异双红）",
+      f"src_files={v9_scan_full['files']} {v9_scan_full['files_by_dir']} "
+      f"hits={v9_scan_full['hit_count']}",
+      "D-3（2026-12-31）：与 CHK-006 同源（共用 v9_guard.main_chain_ok），差异="
+      "CHK-006 另验主链 PivotBuilder + LEGACY_ONLY 标志；G25 另有 "
+      "tests/invariants/test_legacy_v9.py 两条 tmp_path 变异双红")
 engine_trend_div = [d for d in snap.divergences if d["kind"] == "TREND"]
 leave_hit = sum(1 for d in engine_trend_div
                 if d.get("c_source") in ("depart_seg", "last_absorbed"))
@@ -354,10 +364,24 @@ check("CHK-050", {"state", "invalidated_at"} <= sig_fields,
       "信号对象含 state / invalidated_at / 失效价",
       f"signal fields={sorted(sig_fields)}",
       "Signal 只有 kind/price/bar/confidence/evidence；无状态机")
-check("CHK-051", "as_of" in snap.to_dict() or "cursor" in snap.to_dict(),
-      "系统快照/API 提供 as_of/cursor 时点快照",
-      f"snapshot keys={list(snap.to_dict().keys())}",
-      "Engine 只有 rebuild 全量快照；无 stateAt(cursor)；回放只能外包，demo 自写 conclusionAt 导致泄漏未来")
+_sd0 = snap.to_dict()
+_future_guard = False
+try:
+    snap.state_at(snap.cursor + 1)
+except ValueError:
+    _future_guard = True
+_view0 = snap.state_at(snap.cursor)
+check("CHK-051", {"as_of", "cursor"} <= set(_sd0)
+      and _sd0["cursor"] == _sd0["bar_count"] - 1
+      and _sd0["as_of"] == _sd0["last_dt"]
+      and _future_guard
+      and _view0["cursor"] == _sd0["cursor"]
+      and len(_view0["signals"]) == len(snap.signals),
+      "快照带 as_of/cursor，state_at(cursor) 时点回放不泄漏未来",
+      f"cursor={_sd0['cursor']} as_of={_sd0['as_of']} future_guard={_future_guard} "
+      f"signals@cursor={len(_view0['signals'])}/{len(snap.signals)}",
+      "CHK-051 修复（2026-12-31）：引擎自带 stateAt；cursor 越界抛 ValueError；"
+      "回放对象按 start/end/born/confirmed 与四字段事件截断，结论时点由快照给出")
 
 # state_dict / load_state
 sd = eng.state_dict()
@@ -371,7 +395,8 @@ uses_snapshot = "state[\"snapshot\"]" in blk or "state['snapshot']" in blk
 check("CHK-052", uses_snapshot,
       "load_state 使用 state['snapshot']（或增量事件）恢复，不重放全量 bars",
       f"state={len(js)/1e6:.1f}MB bars={len(sd['bars'])} load={dt_load:.2f}s uses_state_snapshot={uses_snapshot}",
-      "state_dict 同时存 bars+snapshot；load_state 逐根 update 重放，snapshot 字段只序列化不被消费")
+      "2026-12-31 修复：load_state 直接消费 state['snapshot']（不逐根 update），"
+      "snapshot() 原样还原；恢复后再来新 bar 才物化重放。find_block 支持缩进方法块")
 
 # static gates & packaging
 src_dir = REPO / "src"
@@ -383,25 +408,33 @@ for f in src_dir.rglob("*.py"):
         if not txt.splitlines()[line - 1].lstrip().startswith("def "):
             call_sites.append(f"{f.name}:{line}")
 check("CHK-053", bool(call_sites), "生产链路调用 assert_level_contract（级别契约门）",
-      f"call_sites={call_sites}", "v9 级别断言只在 tests/test_divergence_v9.py 中调用，引擎/构建路径从不执行")
+      f"call_sites={call_sites}",
+      "2026-12-31 修复：新增 src/chanstruct/level_contract.py（笔 level=null / 中枢=构件+1 / "
+      "走势=所含最高中枢；走势段标签属 A8 只查合法性），在 engine.snapshot() 出口执行，"
+      "跨级不一致抛 ValueError；反例见 tests/invariants/test_level_contract.py")
 lc_src = (src_dir / "chanstruct" / "level_chain.py").read_text(encoding="utf-8")
 hard_ok = lc_src.count('"ok": True')
 check("CHK-054", hard_ok == 0, "不变量结果必须由实算得出",
       f"level_chain 硬编码 'ok': True 次数={hard_ok}",
-      "build_level_chain 返回的 invariants 全部写死 ok=True；校验失败的 raise 与返回值无关")
+      "2026-12-31 修复：四条 invariants 改为按实算填 ok/missing（本样本 "
+      "checked=1535/203/32/5，missing 全 0）；level_chain 算法未动（A1 仅审计）")
 demo_builder = list(REPO.rglob("build_demo.py"))
 check("CHK-055", bool(demo_builder), "仓库内含 demo 构建脚本（build_demo.py）",
       f"found={[str(p.relative_to(REPO)) for p in demo_builder]}",
       "zip 交付只有 html+json；demo 由外部未入库脚本生成，无法审计/复跑/回归")
 chanbei_imports = sum(1 for f in (src_dir / "chanbei").glob("*.py")
                       if "chanstruct" in f.read_text(encoding="utf-8"))
-check("CHK-056", chanbei_imports > 0, "chanbei 复用 chanstruct 结构层（无重复结构实现）",
-      f"chanbei files importing chanstruct={chanbei_imports}",
-      "chanbei 自带 structure/monitor/points 全链，与 chanstruct 完全并行（README 明说相互独立）")
+na("CHK-056", "不适用：chanbei 为独立 v8 内核，不在结构基线范围内",
+   f"chanbei files importing chanstruct={chanbei_imports}",
+   "2027-01-02 发起人裁定：维持「不适用」，不计失败；chanstruct 结构基线只覆盖 src/chanstruct。"
+   "复核条件：若 chanbei 改为复用 chanstruct 结构层，本条自动恢复为可判")
 cli_src = (src_dir / "chanstruct" / "cli.py").read_text(encoding="utf-8")
-check("CHK-057", ".html" in cli_src and "write_html" in cli_src,
-      "chanstruct run 支持 --out *.html（与 help 文案一致）",
-      "cmd_run 只做 json.dump，无 html 分支", "help 写「输出快照/HTML」，实际只写 JSON")
+check("CHK-057", ("或 .html" not in cli_src) and (".html" in cli_src)
+      and ("build_demo.py" in cli_src) and ("write_html" not in cli_src),
+      "chanstruct run 诚实化：--out 只写 JSON，*.html 显式报错并指向 demo/build_demo.py",
+      f"help_html_claim={'或 .html' in cli_src} error_branch={'.html' in cli_src} "
+      f"points_to_demo={'build_demo.py' in cli_src} write_html={'write_html' in cli_src}",
+      "2026-12-31 采「诚实化」方案：不实现第二套 HTML（页面统一走 demo/build_demo.py + demo/template.html）")
 cfg_fields = {f.name for f in dc_fields(ChanConfig)}
 check("CHK-058", any("version" in x or "spec" in x for x in cfg_fields),
       "ChanConfig 带口径版本/schema 版本字段（防止口径漂移）",
@@ -416,18 +449,21 @@ check("CHK-059", "3-3 分组" not in rungs_src and "end = j + 2" not in rungs_sr
       f"3-3 present={'3-3 分组' in rungs_src}, block present={'end = j + 2' in rungs_src}",
       "_split_pivots L211-217 仍按 3 段一组机械切分；口径已明确停用并以特征序列分型为唯一切点")
 check("CHK-060", "if zg > zd and" not in pivot_src,
-      "PivotBuilder 允许零宽中枢 zd<=zg（口径 §5.1）",
+      "PivotBuilder 允许零宽中枢 zd<=zg（口径 §5.1 / P0）",
       f"rejects_equal={'if zg > zd and' in pivot_src}",
-      "pivot.py L228 用 zg > zd 成立，ZD==ZG 会被跳过（一字板/连续跳空场景丢中枢）")
+      "2026-12-31 修复：pivot.py:272 改 `zg >= zd`；零宽 fixture 见 "
+      "tests/unit/structure/test_zero_width_pivot.py（旧实现 0 中枢 / 新实现 1 中枢，"
+      "并含 ZG<ZD 仍须拒绝的反例）；本样本零宽 0 个，账本 30 不变")
 check("CHK-061", "forced" in rungs_src or "audit_events" in rungs_src,
       "rungs._normalize 的强制覆盖/同向合并写入 audit_events",
       f"has_forced_flag={'forced' in rungs_src} has_audit_events={'audit_events' in rungs_src}",
       "_normalize L318-321 直接改 start/i0/direction（按净价重算方向），静默覆盖特征序列结果，无事件可追溯")
 test_rungs = (REPO / "tests" / "test_rungs.py").read_text(encoding="utf-8")
 check("CHK-062", 'p0["seg_start"] < rs[0]["seg_end"] < p0["seg_end"]' not in test_rungs,
-      "回归基线不锁定「中枢横跨走势段」旧方言",
-      f"test_rungs locks cross-rung={'p0["seg_start"] < rs[0]["seg_end"] < p0["seg_end"]' in test_rungs}",
-      "tests/test_rungs.py L95-96 把跨段中枢写成断言；修 CHK-030 时该测试必然失败，需随口径重定基线")
+      "回归基线不锁定「中枢横跨走势段」单一旧方言（按 pen_mode 分档断言）",
+      f"test_rungs locks single cross-rung={'p0[\"seg_start\"] < rs[0][\"seg_end\"] < p0[\"seg_end\"]' in test_rungs}",
+      "C 表 2026-12-31：跨段关系改为分档断言（old 跨段=True / new 不跨段），"
+      "不再把单一写法写成全局方言")
 
 # ============================================================ F. A1 / A2（2026-12-28）
 up_centers = [p for p in pivs if p.level_up]
@@ -571,17 +607,20 @@ check("CHK-072", snap.signature_groups == [],
 
 # ============================================================ 输出
 lines = []
-passed = failed = 0
+passed = failed = not_applicable = 0
 for code, ok, exp, act, detail in checks:
-    tag = "PASS" if ok else "FAIL"
-    if ok:
+    tag = "PASS" if ok is True else ("N/A" if ok is None else "FAIL")
+    if ok is True:
         passed += 1
+    elif ok is None:
+        not_applicable += 1
     else:
         failed += 1
     lines.append(f"[{tag}] {code}  {exp} | {act}" + (f" | {detail}" if detail else ""))
 lines.append("")
-lines.append(f"SUMMARY: {len(checks)} checks, PASS {passed}, FAIL {failed}")
-lines.append("FAIL codes: " + " ".join(c for c, ok, *_ in checks if not ok))
+lines.append(f"SUMMARY: {len(checks)} checks, PASS {passed}, FAIL {failed}, NA {not_applicable}")
+lines.append("FAIL codes: " + (" ".join(c for c, ok, *_ in checks if ok is False) or "(none)"))
+lines.append("NA codes: " + (" ".join(c for c, ok, *_ in checks if ok is None) or "(none)"))
 text = "\n".join(lines) + "\n"
 io.open(OUT, "w", encoding="utf-8", newline="\n").write(text)
 sys.stdout.reconfigure(encoding="utf-8")

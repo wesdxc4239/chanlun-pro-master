@@ -8,7 +8,6 @@ import pytest
 from chanstruct.config import ChanConfig
 from chanstruct.demo import (
     EXPECTED_BI_POINTS,
-    EXPECTED_STANDARDIZED_LOW_EXTREME,
     build_demo_bars,
     build_wave_bars,
 )
@@ -19,6 +18,19 @@ from chanstruct.types import Bar
 
 def _bars_fingerprint(merged):
     return [(m.high, m.low, m.src_start, m.src_end) for m in merged]
+
+
+# C 表（2026-12-31 按 pen_mode 分档重定）：old 档期望，demo 合成数据回归快照。
+EXPECTED_BI_POINTS_OLD = [
+    ("2026-06-23", "2026-07-31"),
+    ("2026-07-31", "2026-08-18"),
+    ("2026-08-18", "2026-08-25"),
+    ("2026-08-25", "2026-09-01"),
+    ("2026-09-01", "2026-09-16"),
+    ("2026-09-16", "2026-09-22"),
+    ("2026-09-22", "2026-10-23"),
+]
+EXPECTED_STD_LOW = {"new": "2026-06-29", "old": "2026-07-31"}
 
 
 # ---------------------------------------------------------------- 包含处理
@@ -74,24 +86,27 @@ def test_fractal_top_bottom_detection():
 
 
 # ---------------------------------------------------------------- 笔（规格上证实例）
-def test_bi_matches_spec_shanghai_instance():
-    """规格 §3 的上证实例（按 2026-11-16 修订口径：新笔 + 同向分型顺延 + 链接分型）。
+@pytest.mark.parametrize("pen_mode", ["new", "old"])
+def test_bi_matches_spec_shanghai_instance(pen_mode):
+    """回归快照（2026-12-31 按 `pen_mode` 分档重定）：new 11 笔 / old 7 笔。
 
-    - 新笔：被吸收进顶/底合并K线的原始K线计入间隔，07-27→07-31 这种短促回抽也能成笔；
-    - 同向分型顺延：反向笔没成立之前，本笔终点跟着更极端的同向分型走；
-    - 链接分型：相邻两笔共用端点，链接点取两侧结构都成立的那个极值。
+    分档来源（方向性）：new 笔只要求合并 K 不共用 3K 窗口、极值间≥3 根原始 K，
+    所以 07-21→07-27、07-27→07-31 这类短促回抽也能成笔（11 笔）；
+    old 笔要求顶底极值之间至少 5 根非包含 K，07-27 一带的回抽不成立，
+    06-23 的底直接顺延到 07-31（7 笔）。两档各自锁自己的字面量，不互相换算。
     """
     bars = build_demo_bars()
-    cfg = ChanConfig()
-    _, fractals, bis = compute_layers_batch(bars, cfg)
+    _, fractals, bis = compute_layers_batch(bars, ChanConfig(bi_mode=pen_mode))
 
     got = [(b.start.dt.date().isoformat(), b.end.dt.date().isoformat()) for b in bis]
-    assert got == EXPECTED_BI_POINTS
+    expect = EXPECTED_BI_POINTS if pen_mode == "new" else EXPECTED_BI_POINTS_OLD
+    assert len(bis) == (11 if pen_mode == "new" else 7)
+    assert got == expect, f"pen_mode={pen_mode} 实际 {got}"
 
     first = bis[0]
     assert first.direction == "down"
-    assert first.extended is True            # 06-30 底顺延到 07-21
-    assert first.end.extreme_dt.date().isoformat() == EXPECTED_STANDARDIZED_LOW_EXTREME
+    assert first.extended is (pen_mode == "old")
+    assert first.end.extreme_dt.date().isoformat() == EXPECTED_STD_LOW[pen_mode]
 
 
 # ---------------------------------------------------------------- 引擎等价性

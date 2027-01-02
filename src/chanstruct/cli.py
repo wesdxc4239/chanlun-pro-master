@@ -14,6 +14,11 @@ from .feed import CsvBarFeed
 
 
 def cmd_run(args: argparse.Namespace) -> int:
+    if str(args.out).lower().endswith((".html", ".htm")):
+        # 诚实化（CHK-057）：run 只写 JSON，不生成页面；页面复用 demo/build_demo.py + demo/template.html
+        raise SystemExit(
+            "chanstruct run 不支持 --out *.html：run 只输出 JSON 快照；"
+            "页面请用 demo/build_demo.py 生成（复用 demo/template.html）")
     cfg = ChanConfig.from_yaml(open(args.config, encoding="utf-8").read()) if args.config else ChanConfig()
     bars = list(CsvBarFeed(args.csv, symbol=args.symbol, freq=args.freq))
     snap = ChanEngine(cfg).rebuild(bars)
@@ -53,15 +58,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(prog="chanstruct", description="缠论结构分析引擎")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p = sub.add_parser("run", help="对 CSV 行情跑全链路并输出快照/HTML")
+    p = sub.add_parser("run", help="对 CSV 行情跑全链路并输出 JSON 快照")
     p.add_argument("--csv", required=True)
-    p.add_argument("--out", required=True, help="输出文件（.json 或 .html）")
+    p.add_argument("--out", required=True,
+                   help="输出 JSON 文件（不生成 HTML；页面请用 demo/build_demo.py）")
     p.add_argument("--config", help="YAML 配置文件")
     p.add_argument("--symbol", default="")
     p.add_argument("--freq", default="1m")
     p.set_defaults(func=cmd_run)
 
-    p = sub.add_parser("demo", help="生成内置示例的 HTML 标注图")
+    p = sub.add_parser("demo", help="跑内置示例并打印笔/线段统计（不写文件；页面请用 demo/build_demo.py）")
     p.add_argument("--out", default="out")
     p.set_defaults(func=cmd_demo)
 
