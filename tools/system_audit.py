@@ -69,6 +69,11 @@ def check(code, ok, expected, actual, detail=""):
     checks.append((code, bool(ok), expected, actual, detail))
 
 
+def na(code, expected, actual, detail=""):
+    """登记「不适用」：不计通过也不计失败，单独计数（2027-01-02 审计三分类裁定）。"""
+    checks.append((code, None, expected, actual, detail))
+
+
 def find_block(src, name):
     """返回 name 函数/类的源码块（按缩进截取），用于静态检查。"""
     m = re.search(r"^(\s*)(?:class |def )" + re.escape(name) + r"\b", src, re.M)
@@ -419,9 +424,10 @@ check("CHK-055", bool(demo_builder), "仓库内含 demo 构建脚本（build_dem
       "zip 交付只有 html+json；demo 由外部未入库脚本生成，无法审计/复跑/回归")
 chanbei_imports = sum(1 for f in (src_dir / "chanbei").glob("*.py")
                       if "chanstruct" in f.read_text(encoding="utf-8"))
-check("CHK-056", chanbei_imports > 0, "chanbei 复用 chanstruct 结构层（无重复结构实现）",
-      f"chanbei files importing chanstruct={chanbei_imports}",
-      "chanbei 自带 structure/monitor/points 全链，与 chanstruct 完全并行（README 明说相互独立）")
+na("CHK-056", "不适用：chanbei 为独立 v8 内核，不在结构基线范围内",
+   f"chanbei files importing chanstruct={chanbei_imports}",
+   "2027-01-02 发起人裁定：维持「不适用」，不计失败；chanstruct 结构基线只覆盖 src/chanstruct。"
+   "复核条件：若 chanbei 改为复用 chanstruct 结构层，本条自动恢复为可判")
 cli_src = (src_dir / "chanstruct" / "cli.py").read_text(encoding="utf-8")
 check("CHK-057", ("或 .html" not in cli_src) and (".html" in cli_src)
       and ("build_demo.py" in cli_src) and ("write_html" not in cli_src),
@@ -601,17 +607,20 @@ check("CHK-072", snap.signature_groups == [],
 
 # ============================================================ 输出
 lines = []
-passed = failed = 0
+passed = failed = not_applicable = 0
 for code, ok, exp, act, detail in checks:
-    tag = "PASS" if ok else "FAIL"
-    if ok:
+    tag = "PASS" if ok is True else ("N/A" if ok is None else "FAIL")
+    if ok is True:
         passed += 1
+    elif ok is None:
+        not_applicable += 1
     else:
         failed += 1
     lines.append(f"[{tag}] {code}  {exp} | {act}" + (f" | {detail}" if detail else ""))
 lines.append("")
-lines.append(f"SUMMARY: {len(checks)} checks, PASS {passed}, FAIL {failed}")
-lines.append("FAIL codes: " + " ".join(c for c, ok, *_ in checks if not ok))
+lines.append(f"SUMMARY: {len(checks)} checks, PASS {passed}, FAIL {failed}, NA {not_applicable}")
+lines.append("FAIL codes: " + (" ".join(c for c, ok, *_ in checks if ok is False) or "(none)"))
+lines.append("NA codes: " + (" ".join(c for c, ok, *_ in checks if ok is None) or "(none)"))
 text = "\n".join(lines) + "\n"
 io.open(OUT, "w", encoding="utf-8", newline="\n").write(text)
 sys.stdout.reconfigure(encoding="utf-8")
