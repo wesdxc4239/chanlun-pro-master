@@ -485,6 +485,10 @@ def build_divergences(
             bp, ap = _px(b_u), _px(r_u)
             up = ref_dir == "up"
             want = "up" if up else "down"
+            # 「是否离开中枢」口径（2027-01-02 裁定，代码不改）：「在中枢内」判据固定
+            # `[ZD, ZG]`、ε=0（严格比较，无容差带）。用线段端点价（`s.low/high`）与用逐根
+            # K 线 `min(low)/max(high)` 两种算法在「是否离开中枢」上等价：线段端点必是其
+            # 内部 K 线极值之一，取并区间不改变与 `[ZD, ZG]` 的相交/越界结论。
             b_side = ("up" if bp["hi"] > B.zg else
                       ("down" if bp["lo"] < B.zd else None))
             a_side = ("up" if ap["hi"] > B.zg else

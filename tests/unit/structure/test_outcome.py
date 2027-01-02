@@ -3,7 +3,7 @@
 覆盖：
 - 账本零漂移（30 中枢 / 7 L4 / 19 三类点 / 20 信号 / emits_signal=false）；
 - `reentered_departures` 能看到 P5/P7/P20/P24/P26，且不写进 `leave_seg`；
-- `outcome`/`covered_by`/`lv_up_candidate` 与第 20 课定理二一致；
+- `outcome`/`covered_by`/`lv_up_candidate` 与第 20 课走势级别延续定理二一致；
 - 守卫反例：reentry+重叠却不 expansion、covered_by 错指、candidate 误标、无离开段却有重入。
 """
 from __future__ import annotations
