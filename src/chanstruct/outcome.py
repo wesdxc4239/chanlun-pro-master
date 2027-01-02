@@ -1,4 +1,4 @@
-"""中枢结局与回抽重入诊断（2026-12-31 裁定：state 两态 + 第 20 课定理一/定理二）。
+"""中枢结局与回抽重入诊断（2026-12-31 裁定：state 两态 + 第 20 课定理一/走势级别延续定理二）。
 
 只加字段，不改账本：`state`、`level_up`、`seg_end`、`leave_seg`、`third_point`、
 `seg_count` 一律不动；本模块只写 `outcome` / `covered_by` / `reentered_departures` /
@@ -6,11 +6,11 @@
 
 口径：
 - `outcome`：未封口 → `none`；已封口（有 `leave_seg`）且与**后续同级别中枢**的波动区间
-  `[dd, gg]` 重叠（定理二）→ `expansion` 且 `covered_by` = 该中枢展示 id（`idx + 1`）；
+  `[dd, gg]` 重叠（走势级别延续定理二）→ `expansion` 且 `covered_by` = 该中枢展示 id（`idx + 1`）；
   其余已封口中枢 → `trend_continue`。
 - `reentered_departures`：离开段之后、下一个同级别中枢开始之前，线段价格区间与中枢区间
   `[zd, zg]` 重叠的诊断记录（`seg/bar/dt/lo/hi`）。它是事件诊断，**不写入 `leave_seg`**。
-- `lv_up_candidate`：`seg_count >= 9` 但不满足定理二 → 只标记候选，**不改 `level_up`**，
+- `lv_up_candidate`：`seg_count >= 9` 但不满足走势级别延续定理二 → 只标记候选，**不改 `level_up`**，
   因而不影响 30 中枢 / 7 个 L4 的账本与 `structure_hash`。
 
 「破坏成立 bar ≥ 回抽次级别走势确认 bar」只做统计（`confirmed_bar_would_move`），
@@ -28,7 +28,7 @@ def _band(p) -> tuple:
 
 
 def _overlap_ddgg(a, b) -> bool:
-    """定理二：前后同级别中枢的**波动区间** [dd, gg] 重叠（含边界相接）。"""
+    """走势级别延续定理二：前后同级别中枢的**波动区间** [dd, gg] 重叠（含边界相接）。"""
     a_dd, a_gg = _band(a)
     b_dd, b_gg = _band(b)
     return not (b_dd > a_gg or b_gg < a_dd)
@@ -98,8 +98,8 @@ def assert_outcome_contract(pivots: Sequence[Any], segments: Sequence[Any]) -> N
 
     1) `outcome` 只能取三值之一；`covered_by` 仅在 expansion 时非空且指向存在的同级别中枢；
     2) `reentered_departures` 非空 + 与后续同级别中枢波动区间重叠 → 必须 expansion + covered_by；
-    3) `reentered_departures` 为空 → 不得凭空写 expansion（除定理二重叠外）；
-    4) `lv_up_candidate` 只允许出现在「9 段但不满足定理二」的中枢上，且 `level_up` 原值不变；
+    3) `reentered_departures` 为空 → 不得凭空写 expansion（除走势级别延续定理二重叠外）；
+    4) `lv_up_candidate` 只允许出现在「9 段但不满足走势级别延续定理二」的中枢上，且 `level_up` 原值不变；
     5) `reentered_departures` 不得写进 `leave_seg`（离开段仍是封口段）。
     """
     bad: List[Dict[str, Any]] = []

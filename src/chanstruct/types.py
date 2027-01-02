@@ -335,13 +335,13 @@ class Pivot:
     """按段内重建后，若本中枢整段落在某个升级中枢范围内，记录该升级中枢 id（不计入总数）。"""
     # ---- 2026-12-31 裁定（state 两态补充）：结局正交字段，只加字段不改账本 ----
     outcome: str = "none"
-    """none（未封口）/ trend_continue（已离开且无定理二重叠）/ expansion（与后续同级别中枢波动区间重叠）。"""
+    """none（未封口）/ trend_continue（已离开且无走势级别延续定理二重叠）/ expansion（与后续同级别中枢波动区间重叠）。"""
     covered_by: Optional[int] = None
     """outcome=expansion 时，指向覆盖本中枢的后续同级别中枢（展示 id = idx + 1）。"""
     reentered_departures: List[Dict[str, Any]] = field(default_factory=list)
     """离开段之后、下一个同级别中枢开始之前，与 [zd, zg] 重叠的线段诊断；**不入 leave_seg**。"""
     lv_up_candidate: bool = False
-    """seg_count>=9 但不满足第 20 课定理二（波动区间不重叠）：仅标记，不改 level_up、不入账。"""
+    """seg_count>=9 但不满足第 20 课走势级别延续定理二（波动区间不重叠）：仅标记，不改 level_up、不入账。"""
 
     def contains(self, price: float) -> bool:
         return self.zd <= price <= self.zg
