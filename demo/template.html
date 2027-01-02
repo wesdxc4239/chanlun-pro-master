@@ -185,7 +185,8 @@ function sigStateAt(x,c){
   ev.sort((a,b)=>a[0]-b[0]);
   let st='CANDIDATE';
   for(const [bar,lab] of ev) if(bar<=c) st=lab;
-  if(x.state==='PENDING'&&x.confirmed_at==null) st='PENDING';
+  if(x.state==='PENDING') st='PENDING';
+  if(x.confirmed_at==null && c>=x.born_at && (x.invalidated_at==null||c<x.invalidated_at)) st='PENDING';
   return st;
 }
 function layerStateAt(o,c){

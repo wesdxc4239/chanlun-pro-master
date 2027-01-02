@@ -36,6 +36,26 @@ from .trend import (assert_chain_gate, chain_cross_rung, chain_head_reversals, d
 from .types import Bar, Signal
 
 
+def lift_pivot_confirm(pivots, rungs) -> int:
+    """Q-02 路径 1：中枢确认时刻 = max(封口段 c1, 所在走势段确认 bar)。
+
+    只后移、不前移；未封口（`leave_seg is None`）、走势段未确认、`leave_seg` 不在任何
+    走势段内的一律保持原值。不改区间 / 级别 / 段数 / 账本成员。返回后移的中枢个数。
+    """
+    moved = 0
+    for p in pivots:
+        if p.leave_seg is None:
+            continue
+        for r in rungs:
+            if r.seg_start <= p.leave_seg <= r.seg_end:
+                if r.confirmed_at is not None and (p.confirmed_at is None
+                                                   or int(r.confirmed_at) > p.confirmed_at):
+                    p.confirmed_at = int(r.confirmed_at)
+                    moved += 1
+                break
+    return moved
+
+
 class ChanEngine:
     def __init__(self, config: Optional[ChanConfig] = None, symbol: str = "", sink=None):
         self.cfg = config or ChanConfig()
@@ -211,6 +231,9 @@ class ChanEngine:
         (self.pivots.pivots, self.rung_center_diag,
          self.dedupe_events) = rebuild_centers_by_rung(
             self.cfg, self.bars, segs, self.rungs.rungs, self.pivots.pivots)
+        # Q-02 路径 1（2027-01-02 发起人裁定）：中枢层确认时刻
+        # = max(封口段 c1, 所在走势段确认 bar)，只后移、不改区间/级别/段数与账本成员。
+        lift_pivot_confirm(self.pivots.pivots, self.rungs.rungs)
         # 审计只记一次：重复 snapshot 不得把同一事件写多遍。
         seen = {(e.get("detail") or {}).get("audit_key")
                 for e in self.audit.events if e["code"] in (DEDUPE_REMOVED, "center.rebuilt",

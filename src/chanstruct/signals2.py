@@ -69,6 +69,46 @@ def _finalize(rec: Dict[str, Any], bars: Sequence[Bar], born: int,
     return rec
 
 
+PENDING_INVALID_REASON = "未确认即失效"
+
+
+def _finalize_pending(rec: Dict[str, Any], bars: Sequence[Bar], born: int,
+                      rung_conf: Optional[int], bullish: bool,
+                      zg: float, zd: float) -> Dict[str, Any]:
+    """PENDING 到期重判（2027-01-02 发起人裁定，按字面实现）。
+
+    1) 走势段确认前（`j < rung_conf`），只要出现回到中枢的 K 线——三买 `low <= ZD`、
+       三卖 `high >= ZG`——即 `INVALIDATED`，`terminal_bar` = 第一根这样的 K 线，
+       原因标「未确认即失效」；
+    2) 否则走势段在第 X 根确认 → `CONFIRMED`，`confirmed_at = X`，之后交回 A5 严格式
+       （`buy3 low < ZG` / `sell3 high > ZD`）继续观察；
+    3) 两者都没发生 → 保持 `PENDING`（确认前不产生信号）。
+
+    注：本函数「确认前回中枢」与 A5 已签严格式是两套判据，A5 严格式不动。
+    """
+    last = len(bars) - 1
+    stop = last if rung_conf is None else min(last, int(rung_conf) - 1)
+    for j in range(born + 1, stop + 1):
+        b = bars[j]
+        if (b.low <= zd) if bullish else (b.high >= zg):
+            rec.update({"position_bar": born, "born_at": born, "struct_verdict_bar": born,
+                        "confirmed_at": None, "invalidated_at": j, "expired_at": None,
+                        "terminal_bar": j, "state": "INVALIDATED",
+                        "state_reason": PENDING_INVALID_REASON})
+            return rec
+    if rung_conf is not None:
+        # 走势段确认 → CONFIRMED，之后交回 A5 严格式：三买 `low < ZG`、三卖 `high > ZD`。
+        rec = _finalize(rec, bars, born, int(rung_conf), bullish,
+                        zg if bullish else zd)
+        rec["state_reason"] = "走势段确认后转 CONFIRMED/失效（A5 严格式）"
+        return rec
+    rec.update({"position_bar": born, "born_at": born, "struct_verdict_bar": born,
+                "confirmed_at": None, "invalidated_at": None, "expired_at": None,
+                "terminal_bar": None, "state": "PENDING",
+                "state_reason": "回抽走势段未确认且未回中枢"})
+    return rec
+
+
 # ---------------------------------------------------------------- 一类点
 def first_class(div: Dict[str, Any], segs: Sequence[Segment],
                 bars: Sequence[Bar]) -> Optional[Dict[str, Any]]:
@@ -293,13 +333,15 @@ def third_class(pivots: Sequence[Pivot], segs: Sequence[Segment],
         conf = int(info["pullback_confirmed_at"])
         seal_idx = info.get("seal_seg", tp.get("seg"))
         pending = False
+        rung_conf = None
         if seal_idx is not None:
             for r in rungs:
                 if r.seg_start <= seal_idx <= r.seg_end:
                     if r.confirmed_at is None:
                         pending = True
                     else:
-                        conf = max(conf, int(r.confirmed_at))
+                        rung_conf = int(r.confirmed_at)
+                        conf = max(conf, rung_conf)
                     break
         rec = {
             "kind": kind,
@@ -322,11 +364,9 @@ def third_class(pivots: Sequence[Pivot], segs: Sequence[Segment],
                        "confirmed_at": None if pending else conf},
         }
         if pending:
-            # P47/P28 型：回抽走势段尚未确认 → PENDING，不并入 CONFIRMED（成员仍占 19 条）
-            rec.update({"position_bar": int(anchor["bar"]), "born_at": int(anchor["bar"]),
-                        "struct_verdict_bar": int(anchor["bar"]),
-                        "confirmed_at": None, "invalidated_at": None,
-                        "expired_at": None, "terminal_bar": None, "state": "PENDING"})
+            # 回抽走势段尚未确认 → PENDING 到期重判（2027-01-02 裁定）。
+            rec = _finalize_pending(rec, bars, int(anchor["bar"]), rung_conf,
+                                    bullish, float(p.zg), float(p.zd))
         else:
             rec = _finalize(rec, bars, anchor["bar"], conf, bullish, edge)
         keep.append(rec)
@@ -521,6 +561,16 @@ def assert_four_fields(signals: Sequence[Dict[str, Any]]) -> Dict[str, List[Dict
                           "field": "position_bar==born_at==struct_verdict_bar",
                           "position_bar": pos, "born_at": born,
                           "struct_verdict_bar": svb})
+        if (conf is None and x.get("state") == "INVALIDATED"
+                and x.get("state_reason") == PENDING_INVALID_REASON):
+            # 2027-01-02 裁定：确认前回中枢 → INVALIDATED，confirmed_at 允许为空，
+            # 但源段 c1 也必须为空（PENDING 分支写入）且 terminal 不早于 born。
+            if src_conf is not None or term is None or term < born:
+                bad_b.append({"kind": x["kind"], "bar": x["bar"], "rule": "G19-b",
+                              "field": "未确认即失效：src_conf 应为空且 terminal>=born",
+                              "confirmed_at": conf, "source_confirmed_at": src_conf,
+                              "terminal_bar": term})
+            continue
         if conf is None or src_conf is None or conf != src_conf:
             if x.get("state") != "PENDING":
                 bad_b.append({"kind": x["kind"], "bar": x["bar"], "rule": "G19-b",
@@ -641,6 +691,11 @@ def assert_strict_invalidation(signals: Sequence[Dict[str, Any]],
         last = len(bars) - 1
         for x in signals:
             if x.get("class") != 3 or x.get("state") == "PENDING":
+                continue
+            if (x.get("state") == "INVALIDATED"
+                    and x.get("state_reason") == PENDING_INVALID_REASON):
+                # 2027-01-02 裁定：确认前回中枢失效，走的是 ZD/ZG 宽松式，
+                # 不在 A5 严格式（确认后 edge 越界）复算范围内。
                 continue
             bullish = x["kind"] == "buy3"
             edge = float(x["source"]["edge"])

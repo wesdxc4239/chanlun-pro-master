@@ -73,7 +73,11 @@ def sig_state_at(x: Dict[str, Any], cursor: int) -> Optional[str]:
     for bar, lab in events:
         if bar <= cursor:
             st = lab
-    if x.get("state") == "PENDING" and x.get("confirmed_at") is None:
+    if x.get("state") == "PENDING":
+        st = "PENDING"
+    # 2027-01-02：未确认即失效的点在失效前同样显示 PENDING
+    if (x.get("confirmed_at") is None and cursor >= int(x.get("born_at") or 0)
+            and (x.get("invalidated_at") is None or cursor < int(x["invalidated_at"]))):
         st = "PENDING"
     return st
 
