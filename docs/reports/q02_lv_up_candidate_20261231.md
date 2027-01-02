@@ -1,3 +1,5 @@
+> 注（2027-01-02，Q-02 路径 1）：本文件中的 `structure_hash=3b23b1625e59bdef` 已随 Q-02 退役，现行 `structure_hash=2ec0097bf60fa3d5234812f885d461fae140830b1ddf9333758d0eff17e414fe`；本文所有数字均为当时快照，不得用于现行对账。
+
 # Q-02 登记：`lv_up_candidate` 暂不落 `level_up=False`（2026-12-31）
 
 ## 一、决定

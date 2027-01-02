@@ -28,7 +28,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 
 # 1) 结构基准
-.\.venv\Scripts\python.exe -m pytest tests -q            # 330 passed / 4 既有红（rebaseline_20261228.md）
+.\.venv\Scripts\python.exe -m pytest tests -q            # 396 passed / 0 failed（2027-01-02）
 
 # 2) 结构度量（不产图）
 .\.venv\Scripts\python.exe _work\struct_metrics.py
@@ -52,10 +52,14 @@ python -m venv .venv
 
 ## 3. 结构输出基线（用于核对是否复现一致）
 
-**现行唯一基线（Q-01，2026-12-31 发起人签署）**：16320 根 / 1536 笔（1535 确认）/
-204 线段（203 确认）/ 32 走势段 / 30 中枢 / 19 走势类型，`structure_hash=3b23b1625e59bdef`，
-`pen_mode=new`，对应提交 `fix/struct-audit-20261226 @ dc85b20`。
-2026-12-15 的 `1466/155/17/26` 已随 Q-01 退役，只作历史记录（见第 4 节），不得再当核对基准。
+**现行唯一基线（Q-02 路径 1，2027-01-02 发起人签署）**：16320 根 / 1536 笔（1535 确认）/
+204 线段（203 确认）/ 32 走势段 / 30 中枢 / 19 走势类型，
+`structure_hash=2ec0097bf60fa3d5234812f885d461fae140830b1ddf9333758d0eff17e414fe`，
+`pen_mode=new`，对应分支 `fix/struct-audit-20261226`（引擎基线 `843c0c4`）。
+Q-02 路径 1 只改中枢层确认时刻（`confirmed_at = max(封口段 c1, 所在走势段确认 bar)`）：22 个中枢后移、0 个前移，
+中枢 30 / L4 7 / 三类点 19 / 信号 20 成员与终态零 diff。
+2026-12-15 的 `1466/155/17/26` 已随 Q-01 退役、2026-12-31 的 `3b23b1625e59bdef` 已随 Q-02 退役，
+只作历史记录（见第 4 节），不得再当核对基准。
 
 | 层 | 数量 | 备注 |
 |---|---|---|
@@ -79,6 +83,21 @@ python -m venv .venv
 ---
 
 ## 4. 版本记录（CHANGELOG）
+
+### 2027-01-02 · Q-02 路径 1：中枢层确认时刻
+- `engine.snapshot()` 在 `rebuild_centers_by_rung` 之后追加一步：
+  `confirmed_at = max(封口段 c1, 所在走势段确认 bar)`（按 `leave_seg` 落在哪个走势段定位）。
+- 只后移、不前移；不改中枢区间 / 级别 / 段数 / 账本成员。实测 22 个中枢后移、0 个前移，
+  最大后移 P40 7735→9002（+1267 根）。
+- 中枢 30 / L4 7 / 三类点 19 / 信号 20 成员与终态 `(state, terminal_bar)` 与 Q-01 基线零 diff；
+  三类点 INV 10 / CONF 8 / PENDING 1（P28 `sell3@15837`），P47 因 PENDING 重判为 INVALIDATED@16311。
+- `structure_hash`：`3b23b1625e59bdef` → `2ec0097bf60fa3d5234812f885d461fae140830b1ddf9333758d0eff17e414fe`
+  （旧哈希随本条退役）。
+- 验证：`pytest` 396 passed / 0 failed；系统审计 65 项 = 64 PASS / 0 FAIL / 1 N/A。
+- 新增 `tests/unit/structure/test_q02_pivot_confirm.py`（8 条）：全量不变量（≥ 封口段 c1、≥ 走势段确认 bar）、
+  幂等，以及 3 组「应当失败」反例（覆盖不前移 / `None` 当 0 / 半开区间），均已用变异实测确认会红。
+- Q-03（9 段升级 36 课 T25 与走势级别延续定理二 20 课为「或」非「且」，`lv_up_candidate` 改纯诊断）
+  **只登记、待发起人签字，本版不动代码**。
 
 ### 2026-12-15 · 结构层回退 + 交接
 - `rungs.py`：恢复无条件九段中枢切割；删除 `_rung_lv_up()`、`evidence.lv_up`。
