@@ -146,7 +146,12 @@ class StructureSnapshot:
                                    key=lambda e: int(e[0])):
                 if int(bar) <= cursor:
                     st = lab
-            if x.get("state") == "PENDING" and x.get("confirmed_at") is None:
+            if x.get("state") == "PENDING":
+                st = "PENDING"
+            # 2027-01-02 裁定：未确认即失效的点在失效前也应显示 PENDING（不产生信号）
+            if (x.get("confirmed_at") is None and cursor >= int(x.get("born_at") or 0)
+                    and (x.get("invalidated_at") is None
+                         or cursor < int(x["invalidated_at"]))):
                 st = "PENDING"
             signals.append(dict(x, state_at=st))
 

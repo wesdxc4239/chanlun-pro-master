@@ -57,9 +57,10 @@ def test_state_at_cursor_semantics(snap):
     assert s1(8931)["state_at"] == "INVALIDATED"
     full = snap.state_at(snap.cursor)
     assert len(full["signals"]) == len(snap.signals) == 20
-    assert sum(1 for x in full["signals"] if x["state_at"] == "INVALIDATED") == 10
+    # 2027-01-02 裁定（PENDING 到期重判）：P47 回中枢失效 → INV 11 / CONF 8 / PENDING 1
+    assert sum(1 for x in full["signals"] if x["state_at"] == "INVALIDATED") == 11
     assert sum(1 for x in full["signals"] if x["state_at"] == "CONFIRMED") == 8
-    assert sum(1 for x in full["signals"] if x["state_at"] == "PENDING") == 2
+    assert sum(1 for x in full["signals"] if x["state_at"] == "PENDING") == 1
 
 
 def test_state_at_rejects_future(snap):

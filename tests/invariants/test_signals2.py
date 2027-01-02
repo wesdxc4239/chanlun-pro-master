@@ -125,6 +125,15 @@ def test_cursor_state_semantics(snap):
             assert x["confirmed_at"] is None and x["terminal_bar"] is None
             assert x["source"]["confirmed_at"] is None
             continue
+        if x["state"] == "INVALIDATED" and x["confirmed_at"] is None:
+            # 2027-01-02 裁定「未确认即失效」：确认前回中枢，不含确认位；
+            # 失效前游标一律 PENDING（不产生信号），失效后为终态。
+            assert x["invalidated_at"] == x["terminal_bar"]
+            assert x["terminal_bar"] >= x["born_at"]
+            assert _sig_state_at(x, x["born_at"]) == "PENDING"
+            assert _sig_state_at(x, x["terminal_bar"] - 1) == "PENDING"
+            assert _sig_state_at(x, x["terminal_bar"]) == "INVALIDATED"
+            continue
         assert x["confirmed_at"] == x["source"]["confirmed_at"] >= x["born_at"]
         assert _sig_state_at(x, x["confirmed_at"] - 1) in ("CANDIDATE", None)
         assert _sig_state_at(x, x["confirmed_at"]) == "CONFIRMED"
@@ -441,7 +450,7 @@ THIRD_TERMINAL_FROZEN = {
     30: ("INVALIDATED", 1208), 31: ("CONFIRMED", 2148), 33: ("CONFIRMED", 2970),
     35: ("INVALIDATED", 5760), 36: ("CONFIRMED", 6270), 37: ("INVALIDATED", 6841),
     38: ("INVALIDATED", 7264), 39: ("INVALIDATED", 7735), 40: ("INVALIDATED", 9003),
-    47: ("PENDING", None),
+    47: ("INVALIDATED", 16311),
 }
 
 
@@ -454,14 +463,18 @@ def test_g24_third_points_terminal_zero_diff(snap):
     P40 7880→9003；其余 10 条不动。
     发起人裁定（2026-12-31）：P47/P28 的回抽走势段仍未确认 → `confirmed_at=None`、
     `state=PENDING`、不并入 CONFIRMED，成员仍占 19 条。
+    发起人裁定（2027-01-02，PENDING 到期重判）：确认前回中枢即失效——
+    P47 在 16311 根 `low=3862.87 <= ZD=3863.31` → `INVALIDATED@16311`、`confirmed_at=None`
+    （原因「未确认即失效」）；P28 确认前无 `high >= ZG` → 仍 `PENDING`。
+    分布由 INV 9 / CONF 8 / PENDING 2 变为 INV 10 / CONF 8 / PENDING 1（仍 19 条）。
     """
     rows = {x["source"]["pivot_id"]: (x["state"], x["terminal_bar"])
             for x in snap.signals if x["class"] == 3}
     assert len(rows) == 19
     assert rows == THIRD_TERMINAL_FROZEN
-    assert sum(1 for st, _ in rows.values() if st == "INVALIDATED") == 9
+    assert sum(1 for st, _ in rows.values() if st == "INVALIDATED") == 10
     assert sum(1 for st, _ in rows.values() if st == "CONFIRMED") == 8
-    assert sum(1 for st, _ in rows.values() if st == "PENDING") == 2
+    assert sum(1 for st, _ in rows.values() if st == "PENDING") == 1
     assert snap.signals_report["funnel"]["g24"] == 0
 
 
