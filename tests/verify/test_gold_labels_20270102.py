@@ -294,7 +294,8 @@ def test_n6_bar_3032_never_booked(snapshot):
     """N6 3032 不得入账；来源=回归快照；类型=反例；推导依据=取自引擎输出（回归快照）。
 
     两层否定：① 无盘整背驰信号；② 无任何已入账信号。
-    理由：3032 整根落在 P4（L4）[DD,GG]=[3801.00,3899.96] 核心区，是中枢内 K 线，
+    理由：3032 的 K 线区间 [3866.87, 3869.67] 与 P4（L4）的 [ZD,ZG]=[3867.18,3889.32]
+    重叠（最低价 3866.87 低于 ZD 0.31 点，最高价 3869.67 ≥ ZD），按 ε=0 判为中枢内 K 线，
     不是回抽终点；该中枢之后的实际 L4 卖三终点在 4531 @3866.11。
     """
     bars = snapshot.bars
@@ -309,10 +310,14 @@ def test_n6_bar_3032_never_booked(snapshot):
 
     center = _center_at_bar(snapshot, 3032)
     assert center["level"] == "L4"
-    assert round(center["dd"], 2) == 3801.00
-    assert round(center["gg"], 2) == 3899.96
-    assert center["dd"] <= bars[3032]["low"] <= center["gg"]
-    assert center["dd"] <= bars[3032]["high"] <= center["gg"]
+    assert round(center["zd"], 2) == 3867.18
+    assert round(center["zg"], 2) == 3889.32
+    low, high = 3866.87, 3869.67
+    assert round(bars[3032]["low"], 2) == low
+    assert round(bars[3032]["high"], 2) == high
+    # 「在中枢内」= K 线区间与 [ZD,ZG] 重叠，ε=0 严格比较（含边界相接）
+    assert low <= round(center["zg"], 2) and high >= round(center["zd"], 2)
+    assert low < round(center["zd"], 2)  # 最低价低于 ZD
 
     # 配对正例：同一中枢之后的 L4 sell3 在 4531 @3866.11
     pos = _locate(snapshot, datetime(2025, 9, 25, 14, 32), 3866.11)
