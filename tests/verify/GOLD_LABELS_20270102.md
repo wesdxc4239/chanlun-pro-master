@@ -1,56 +1,98 @@
-# 12 条独立金标永久测试（2026-01-02）
+# 12 条独立金标永久测试（2027-01-02 修订版）
 
-- 目标提交：`891338f`（干净检出 `/tmp/g12`；工作仓库同 HEAD）
-- 测试文件：`tests/verify/test_gold_labels_20270102.py`（单文件，13 个 test：12 条金标 + 1 条统计项单独断言）
-- 期望值：全部为本文件内写死字面量；运行时只用引擎产 actual，不生成 expected
+- 基线：`891338f`（父提交 `4dcacf5` 之上继续；工作仓库同 HEAD 口径）
+- 测试文件：`tests/verify/test_gold_labels_20270102.py`（单文件，13 个 test = 12 条金标 + 1 条统计项）
+- 期望值：全部写死字面量；G2/G3 按规则人工推导，测试以「时间 + 价格」定位，不出现点编号
 
-## 一、金标清单（来源 / 类型）
+## 一、金标清单（含「推导依据」列）
 
-| 编号 | 内容 | 字面量锚点 | 来源 | 类型 |
-|---|---|---|---|---|
-| G1 | chain7 一类点（S1） | `sell1` L3 down @4016.39；bar/pos/born/struct=8886；conf=8911；terminal=8931；INVALIDATED；chain=7 | 独立标注（S1-R2 + A4b-①） | 正例 |
-| G2 | L3 三买（P31） | `buy3` L3 @3813.67；bar=1441；conf=1668；terminal=2148；CONFIRMED | 回归快照 | 正例 |
-| G3 | L3 三卖（P30） | `sell3` L3 @3772.56；bar=897；conf=976；terminal=1208；INVALIDATED | 回归快照 | 正例 |
-| G4 | L4 三类点（P4 / P23） | P4 `sell3` L4 @3866.11/4531，INV@4970；P23 `sell3` L4 @3890.72/13714，CONF@14226 | 回归快照（锚点为 c7 ★手工金标） | 正例 |
-| G5 | PAN 全拒 | `pan_types=9`、`accepted_pan=0`、`pan_rows=0`、拒因 6 `still_in_center` + 3 `not_in_chain`、`g22=0`、`pan_branch_status=UNVERIFIED` | 独立标注（PR2-A4b-②） | 正例 |
-| N1 | P5 回抽重入 | `sell3` L4，锚 5408@3936.58，`pullback_reentered`，reentered=2，outcome=expansion，covered_by=7，lv_up=False | 独立标注（c7 + M0） | 反例 |
-| N2 | P7 回抽重入 | `buy3` L4，锚 5760@3800.11，reentered=10，outcome=trend_continue，covered_by=None，lv_up=True | 独立标注（c7 + M0） | 反例 |
-| N3 | P20 回抽重入 | `buy3` L4，锚 12211@3926.59，reentered=1，outcome=trend_continue，covered_by=None，lv_up=True | 独立标注（c7 + M0） | 反例 |
-| N4 | P24 回抽重入 | `buy3` L4，锚 13950@3856.25，reentered=2，outcome=expansion，covered_by=26，lv_up=False | 独立标注（c7 + M0） | 反例 |
-| N5 | P26 回抽重入 | `sell3` L4，锚 15633@3923.90，reentered=5，outcome=trend_continue，covered_by=None，lv_up=True | 独立标注（c7 + M0） | 反例 |
-| N6 | 3032 旧锚点不得入账 | bar 3032 = 2025-09-17 13:33，low 3866.87；无 signal / 无三类点 review 锚点；所在 L2 down 段 [2993→3033] 终点 3866.87 | 回归快照 | 反例 |
-| N7 | 5218 旧锚点不得入账 | bar 5218 = 2025-09-30 13:59，low 3876.09；无 signal / 无 review 锚点；L2 down 段止于 5218@3876.09，L2 up 段起于 5218@3876.09 | 回归快照 | 反例 |
-| S1T | S1 终态统计性判定（单独断言） | 首根 `high > 4016.39` 在 8931（4016.70）；8930 未越（4015.79）；born→confirmed=25、born→terminal=45 | 独立标注 | 统计项 |
+| 编号 | 内容 | 字面量锚点 | 来源 | 类型 | 推导依据 |
+|---|---|---|---|---|---|
+| G1 | chain7 一类点（S1） | `sell1` L3 down @4016.39；bar/pos/born/struct=8886；conf=8911；terminal=8931；INVALIDATED；chain=7 | 独立标注 | 正例 | 人工推导（S1-R2 + A4b-① 手写表） |
+| G2 | L3 三买 | `buy3` L3 @3813.67；bar=1441（2025-09-09 09:32）；conf=1668；terminal=2148；CONFIRMED | 回归快照 | 正例 | **人工推导**（见 §2.1） |
+| G3 | L3 三卖 | `sell3` L3 @3772.56；bar=897（2025-09-04 13:58）；conf=976；terminal=1208；INVALIDATED | 回归快照 | 正例 | **人工推导**（见 §2.2） |
+| G4 | L4 三类点（P4/P23） | P4 `sell3` L4 @3866.11/4531，INV@4970；P23 `sell3` L4 @3890.72/13714，CONF@14226 | 回归快照 | 正例 | 取自引擎输出（回归快照） |
+| G5 | PAN 全拒 | `pan_types=9`、`accepted_pan=0`、`pan_rows=0`、6 `still_in_center` + 3 `not_in_chain`、`g22=0` | 独立标注 | 正例 | 人工推导（9 = 6+3，accepted 0） |
+| N1 | P5 回抽重入 5408 | `sell3` L4，锚 5408@3936.58，`pullback_reentered`，reentered=2，outcome=expansion，covered_by=7，lv_up=False | 独立标注 | 反例 | 人工推导（c7 锚点 + M0 四字段） |
+| N2 | P7 回抽重入 5760 | `buy3` L4，锚 5760@3800.11，reentered=10，trend_continue，covered_by=None，lv_up=True | 独立标注 | 反例 | 人工推导 |
+| N3 | P20 回抽重入 12211 | `buy3` L4，锚 12211@3926.59，reentered=1，trend_continue，covered_by=None，lv_up=True | 独立标注 | 反例 | 人工推导 |
+| N4 | P24 回抽重入 13950 | `buy3` L4，锚 13950@3856.25，reentered=2，expansion，covered_by=26，lv_up=False | 独立标注 | 反例 | 人工推导 |
+| N5 | P26 回抽重入 15633 | `sell3` L4，锚 15633@3923.90，reentered=5，trend_continue，covered_by=None，lv_up=True | 独立标注 | 反例 | 人工推导 |
+| N6 | 3032 不得入账 | bar 3032 = 2025-09-17 13:33，low 3866.87；无 PAN、无任何 signal；配对正例：4531@3866.11 `sell3` L4 | 回归快照 | 反例 | 取自引擎输出（回归快照） |
+| N7 | 5218 不得入账 | bar 5218 = 2025-09-30 13:59，low 3876.09；无 PAN、无任何 signal；配对正例：5302@3885.74 `buy3` L3 | 回归快照 | 反例 | 取自引擎输出（回归快照） |
+| S1T | S1 终态统计性判定 | 首根 `high > 4016.39` 在 8931（4016.70）；8930 未越（4015.79）；born→conf=25、born→terminal=45 | 独立标注 | 统计项 | 人工推导（首根越锚价） |
 
-## 二、复跑结果
+## 二、G2 / G3 人工推导（不从账本抄）
+
+### 2.1 G2：L3 三买
+
+1. **定位**：2025-09-09 09:32 的下跌段终点为 3813.67（bar 1441）。
+2. **回抽（封口）段**：seg11，down，1416@3833.14 → 1441@3813.67。
+3. **离开段**：seg10，up，1070@3771.91 → 1416@3833.14；终点 3833.14 越过中枢 ZG 3782.78。
+4. **中枢级别/区间**：该离开段属于 L3 中枢（seg 8–10），`ZD=3771.91 / ZG=3782.78`。
+5. **未回到中枢区间**：回抽终点 3813.67 > ZG 3782.78，未跌回 [ZD,ZG]。
+6. **结论**：回抽不破 ZG → `buy3`，点级别 = 中枢级别 = **L3**。
+7. **确认**：`max(封口段 c1=1493, 所在 rung c1=1668) = 1668`。
+8. **终态**：失效线 ZG；确认后 480 根窗口 1669–2148 内最低 3794.06 > 3782.78 → 无失效，`CONFIRMED`，`terminal=2148`。
+
+测试同时复核：离开段终点 > ZG、回抽终点 > ZG、`source.edge == ZG`、窗口最低 > ZG。
+
+### 2.2 G3：L3 三卖
+
+1. **定位**：2025-09-04 13:58 的上涨段终点为 3772.56（bar 897）。
+2. **回抽（封口）段**：seg6，up，838@3733.34 → 897@3772.56。
+3. **离开段**：seg5，down，480@3868.39 → 838@3733.34；终点 3733.34 跌破 ZD 3828.68。
+4. **中枢级别/区间**：该离开段属于 L3 中枢（seg 3–5），`ZD=3828.68 / ZG=3868.39`。
+5. **未回到中枢区间**：回抽终点 3772.56 < ZD 3828.68，未涨回 [ZD,ZG]。
+6. **结论**：回抽不破 ZD → `sell3`，点级别 = **L3**。
+7. **确认**：`max(封口段 c1=931, 所在 rung c1=976) = 976`。
+8. **终态**：失效线 ZD；确认后首根 `high > 3828.68` 为 1208 → `INVALIDATED`，`terminal=1208`。
+
+测试同时复核：离开段终点 < ZD、回抽终点 < ZD、`source.edge == ZD`、首根越界 = 1208。
+
+> 两条测试均只用时间 + 价格定位（`_locate(dt, price)`），全文不出现 P31/P30 点编号。
+
+## 三、N6 / N7 两层断言与配对正例
+
+### N6 · 3032
+
+- **层 1（盘整背驰）**：`signals` 中不存在 `bar==3032` 且 `kind in (pan_watch, PAN)` 的行。
+- **层 2（任何已入账信号）**：`signals` 中不存在 `bar==3032` 的任何行（含一类/二类/三类）。
+- **理由**：3032 所在活动中枢为 L4 `[DD,GG]=[3801.00,3899.96]`（`ZD,ZG=[3867.18,3889.32]`）；bar 3032 `low=3866.87 / high=3869.67` 整根落在 [DD,GG] 内，是中枢内 K 线，不是回抽终点。
+- **配对正例**：同一中枢之后的 L4 卖三在 **4531 @3866.11**（2025-09-25 14:32），且 `4531 > 3032`；测试断言该 sell3 的 `edge == 中枢 ZD`。
+
+### N7 · 5218
+
+- **层 1（盘整背驰）**：`signals` 中不存在 `bar==5218` 且 `kind in (pan_watch, PAN)` 的行。
+- **层 2（任何已入账信号）**：`signals` 中不存在 `bar==5218` 的任何行。
+- **理由**：5218 所在活动中枢为 L3 `[DD,GG]=[3855.04,3898.71]`（`ZD,ZG=[3876.09,3880.09]`）；`low=3876.09 = ZD`、`high=3877.31 ∈ [ZD,ZG]`，是中枢内 K 线，且 5218 是离开段 seg66 的起点，不是回抽终点。
+- **配对正例**：同一中枢的 L3 买三在 **5302 @3885.74**（2025-10-09 09:53）；回抽段 seg67 终点 5302@3885.74 > ZG 3880.09，测试断言 `5302 > 5218` 且 `edge == ZG`。
+
+## 四、复跑结果
 
 ```bash
 git clone -q /home/trae/chanstruct/repo /tmp/g12 && cd /tmp/g12 && git checkout -q 891338f
 cp /home/trae/chanstruct/repo/tests/verify/test_gold_labels_20270102.py tests/verify/
-python -m pytest tests/verify/test_gold_labels_20270102.py -q
-# 13 passed in 1.54s
-
-python -m pytest -q
-# 376 passed in 66.21s
+python -m pytest tests/verify/test_gold_labels_20270102.py -q   # 13 passed in 1.62s
+python -m pytest -q                                             # 376 passed in 65.16s
 ```
 
-- 金标文件：**13 passed / 0 failed**（连续两次运行一致）。
-- 全量：**376 passed / 0 failed**（`-13` 后基线 363 passed；`891338f` 上 4 条历史老红已在 `e237f0f` 按 pen_mode 重定金标，现无红）。
-- 敏感性反例：把 G1 的 `bar == 8886` 改成 `8887` → `test_g1_chain7_first_class_point` 立即失败（`assert 8886 == 8887`），证明断言真的在核引擎值，不是自证。
+- 金标文件：**13 passed / 0 failed**（连续两次一致）。
+- 全量：**376 passed / 0 failed**（去掉新增 13 条后 363 passed；`891338f` 已无历史 4 红）。
+- 敏感性：把 G2 的 `price 3813.67` 改成 `3813.68` → `_locate` 立即定位失败；把 G1 的 `bar 8886` 改成 `8887` → 断言失败。证明断言核的是引擎值。
 
-## 三、不一致 / 待确认
+## 五、不一致 / 口径歧义（不自裁）
 
-1. **「S1 一类点 25 根即失效」与账本不符**：25 根是 `born 8886 → confirmed 8911` 的确认滞后；失效终态在 8931（born 后 45 根、确认后 20 根），且由首根 `high > 4016.39` 决定。测试按「首根越锚价」断言，未把 25 写成失效间隔。
-2. **G2 / G3 的代表点选择属解释**：发起人清单只写类别「L3 三买 / L3 三卖」，无指定点号。本文件取 19 条账本中第一条 L3 buy3（P31）与第一条 L3 sell3（P30），来源标「回归快照」。若统筹指定其它点（如 P6），需替换字面量。
-3. **G4 的 P23 字段来源**：P4/P23 锚点均为 c7 ★手工金标，但四字段（conf/terminal）非手写文档全列，故整组标「回归快照」，未混称独立标注。
-4. **N6 / N7 语义按「旧 v9 锚点不得入账」实现**：两 bar 均不在 20 条 signals、也不在 24 条 `third_point_review`；当前账本没有对应四字段记录（反例本就没有）。若发起人原意指「必须存在但被拒」，需改断言。
-5. **全量基线口径**：`891338f` 上不再有 4 条老红；此前报告中的「4 failed / 337 passed」是 `1b43cb4` 之前的口径，本文件不引用旧红色数字。
+1. **「S1 一类点 25 根即失效」仍与账本不符**：25 是 born 8886→confirmed 8911 的确认滞后；terminal 8931 为 born 后 45 根、确认后 20 根，由首根 `high > 4016.39` 决定。
+2. **3032 的「核心区间」边界**：`low=3866.87` 比 P4 的 ZD(3867.18) 低 **0.31 点**，严格说不在 [ZD,ZG]；本测试按 `[DD,GG]=[3801.00,3899.96]` 判「中枢内」，并同时断言整根 bar（含 high 3869.67）在 [DD,GG] 内。若发起人「核心区间」特指 [ZD,ZG]，则 3032 属「贴下沿、低点微越」，需改判据；5218 无此问题（low 正好 = ZD）。
+3. **N1–N5 断言语义收窄**：为保持「人工推导」纯度，删除了上一版从引擎抄的 `depart_rung / pullback_rung / pullback_dir / pullback_confirmed_at / gap`，只保留 c7 锚点 + M0 四字段。若需继续锁这些字段，应改标「取自引擎输出（回归快照）」。
+4. **G4 四字段**：P4/P23 锚点为 c7 ★手工金标，但 conf/terminal 非手写文档全列，故整组仍标「取自引擎输出（回归快照）」，未混称独立标注。
 
-## 四、命令与文件行号
+## 六、文件与行号
 
 - 测试：`tests/verify/test_gold_labels_20270102.py`
-  - G1 [`test_g1_chain7_first_class_point`:85]；G2 [:120]；G3 [:128]；G4 [:136]；G5 [:147]
-  - N1–N5 参数表 [`REENTRY_GOLD`:168]（test :178）；N6 [:214]；N7 [:231]；S1T [:107]
+  - G1 [:116]；S1T [:137]；G2 [:149]；G3 [:183]；G4 [:217]；G5 [:230]
+  - N1–N5 参数表 [:251]（test [:261]）；N6 [:293]；N7 [:324]
 - 来源文档：
   - `docs/reports/pr2a4b1_20261229.md:80-98`（S1 四字段）
   - `docs/reports/c7_points_20261231.md:6-40`（19 点 + 5 回抽锚点）
